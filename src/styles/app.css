@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --ground: #eef2f4;
   --surface: #ffffff;
   --surface-muted: #f6f8fa;
@@ -21,6 +22,7 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --ground: #121a21;
   --surface: #1a252f;
   --surface-muted: #202d39;

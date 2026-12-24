@@ -93,7 +93,15 @@
 
       <div class="field">
         <label for="theme-select">{AR.themeLabel}</label>
-        <select id="theme-select" bind:value={theme}>
+        <select
+          id="theme-select"
+          bind:value={theme}
+          onchange={() => {
+            const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+            document.documentElement.dataset.theme =
+              theme === "system" ? (prefersDark ? "dark" : "light") : theme;
+          }}
+        >
           <option value="system">{AR.themeSystem}</option>
           <option value="light">{AR.themeLight}</option>
           <option value="dark">{AR.themeDark}</option>
