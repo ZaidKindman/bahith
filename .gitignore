@@ -1,0 +1,12 @@
+/target
+**/target
+/node_modules
+/dist
+/spikes
+/resources/pdfium
+/resources/tessdata
+/bahith-data
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

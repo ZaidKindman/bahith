@@ -1,0 +1,21 @@
+# Bahith (باحث) — Build Progress
+
+## Platforms Verified
+- **Linux x86_64**: Active development & verification machine (Arch/Omarchy Linux, Rust 1.100.1, Node 26.15.1).
+- **Windows 10/11 x64**: Not executed locally (build & packaging configured in CI and documented in `BUILD.md`).
+- **macOS 11+ (arm64 / x86_64)**: Not executed locally (build & packaging configured in CI and documented in `BUILD.md`).
+
+## Milestones
+- [x] **M0 Spikes**: Verified on Linux x86_64:
+  - Static Tesseract (`xberg-tesseract 1.5.5`, `static-linking`): OCR'd Arabic+English rendered page at 90% confidence; `ldd` confirmed no system `libtesseract`/`libleptonica`.
+  - PDFium (`pdfium-render 0.9.8` + `chromium/8230` `libpdfium.so`): Extracted text and rendered 300-DPI PNG.
+  - `xberg 1.5.5` (`office`, `excel`): Cleanly extracted Arabic from `.docx`, `.odt`, `.doc`, and `.ods`.
+  - `rusqlite 0.44.0` (`bundled`): FTS5 trigram matched Arabic substring `"مخزن"` in `"والمخزن"`.
+- [ ] **M1 Core**: Database, migrations, Arabic normalization, offset map, tests.
+- [ ] **M2 Core**: Scanning, incremental indexing, text/office/PDF extractors.
+- [ ] **M3 OCR**: Tesseract `OcrEngine`, PDF page decisions, embedded image OCR, OCR eval.
+- [ ] **M4 Workers**: Subprocess `--extract-worker`, JSON-lines IPC, timeouts, pause/cancel/resume.
+- [ ] **M5 Search & Export**: FTS5 + LIKE search, snippets, filters, export, full CLI.
+- [ ] **M6 Tauri & UI**: Tauri 2 backend commands/events, complete Arabic RTL Svelte 5 UI.
+- [ ] **M7 Packaging & Docs**: Portable mode, Tauri bundling, CI workflow, `BUILD.md`, `README-AR.md`, `THIRD_PARTY_LICENSES.md`.
+- [ ] **M8 Full Verification**: End-to-end tests, clean container offline test, visual RTL checks.

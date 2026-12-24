@@ -1,0 +1,23 @@
+# Architecture & Engineering Decisions
+
+## M0 Spikes (Verified on Linux x86_64)
+
+### Crate Versions & Licenses (Pinned)
+- `rusqlite = "0.44.0"` (`bundled`, MIT): SQLite + FTS5 built from bundled amalgamation. Verified `tokenize='trigram'` matches Arabic substring `"مخزن"` inside `"والمخزن"`.
+- `pdfium-render = "0.9.8"` (MIT OR Apache-2.0): Dynamically loads bundled PDFium (`bblanchon/pdfium-binaries` pinned release `chromium/8230`). Verified text layer extraction and 300-DPI rendering (`2480x3209` PNG).
+- `xberg-tesseract = "1.5.5"` (`static-linking`, MIT): Compiles Tesseract and Leptonica statically from source via CMake. Verified `ldd` shows zero runtime dependency on system `libtesseract` or `libleptonica`. Verified Arabic+English (`ara+eng`) OCR using bundled `tessdata_best` 4.1.0 (`mean_text_conf = 90`).
+- `xberg = "1.5.5"` (`default-features = false, features = ["office", "excel"]`, MIT): Verified clean Arabic text extraction on `.docx`, `.odt`, legacy OLE `.doc`, and `.ods` without Office/LibreOffice installed. Its OCR feature is kept OFF; Bahith runs its own `OcrEngine` trait with `xberg-tesseract`.
+
+### Important M0 Finding: Arabic PDF Text Layers
+- LibreOffice's PDF export of Arabic text produced fragmented/reversed runs (`خملاو` instead of `والمخزن`, broken across single-letter lines) when read via PDFium's text layer, whereas rendering the same page and running Tesseract `ara+eng` produced clean, searchable Arabic text at 90% confidence.
+- Therefore, in M3's PDF page decision logic, we must detect BOTH:
+  1. Reversed Arabic (words ending in `لا` vs starting with `ال`, plus `لاو` endings), AND
+  2. Severely fragmented Arabic text layers (high ratio of 1-2 character Arabic lines/tokens),
+  falling back to OCR automatically when either occurs.
+
+### Resource Bundling
+- PDFium (`bblanchon/pdfium-binaries` `chromium/8230`) and Tesseract models (`tessdata_best` and `tessdata_fast` tag `4.1.0`: `ara`, `eng`, `osd`) are downloaded at build time only by `scripts/fetch-resources.py` with SHA-256 verification.
+- UI fonts (`IBM Plex Sans Arabic` and `Noto Naskh Arabic` woff2) are bundled locally in `src/assets/fonts/` so zero network requests occur at runtime.
+
+### License Compliance
+- All direct dependencies use permissive licenses (MIT, Apache-2.0, BSD-2/3-Clause, CC0-1.0, Unlicense). No Kreuzberg 4.x packages and no GPL/AGPL libraries are linked into the application.

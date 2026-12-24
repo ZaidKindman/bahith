@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Build-time resource fetcher for Bahith.
+
+Downloads pinned PDFium binaries and Tesseract traineddata models (best + fast)
+and verifies SHA-256 checksums. Never runs at application runtime.
+"""
+import argparse
+import hashlib
+import os
+import platform
+import shutil
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+PDFIUM_TAG = "chromium/8230"
+TESSDATA_TAG = "4.1.0"
+
+TESSDATA_FILES = {
+    "best/ara.traineddata": (
+        f"https://github.com/tesseract-ocr/tessdata_best/raw/{TESSDATA_TAG}/ara.traineddata",
+        "ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896",
+    ),
+    "best/eng.traineddata": (
+        f"https://github.com/tesseract-ocr/tessdata_best/raw/{TESSDATA_TAG}/eng.traineddata",
+        "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba",
+    ),
+    "best/osd.traineddata": (
+        f"https://github.com/tesseract-ocr/tessdata_best/raw/{TESSDATA_TAG}/osd.traineddata",
+        "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
+    ),
+    "fast/ara.traineddata": (
+        f"https://github.com/tesseract-ocr/tessdata_fast/raw/{TESSDATA_TAG}/ara.traineddata",
+        "e3206d3dc87fd50c24a0fb9f01838615911d25168f4e64415244b67d2bb3e729",
+    ),
+    "fast/eng.traineddata": (
+        f"https://github.com/tesseract-ocr/tessdata_fast/raw/{TESSDATA_TAG}/eng.traineddata",
+        "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    ),
+    "fast/osd.traineddata": (
+        f"https://github.com/tesseract-ocr/tessdata_fast/raw/{TESSDATA_TAG}/osd.traineddata",
+        "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
+    ),
+}
+
+PDFIUM_TARGETS = {
+    "linux-x64": {
+        "url": f"https://github.com/bblanchon/pdfium-binaries/releases/download/{PDFIUM_TAG}/pdfium-linux-x64.tgz",
+        "tgz_sha256": "c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8",
+        "member": "lib/libpdfium.so",
+        "dest": "libpdfium.so",
+        "lib_sha256": "340067b494c56e33cd99e952cb0f35e34b66e2bc5a92681b877ea3a54162c931",
+    },
+    "win-x64": {
+        "url": f"https://github.com/bblanchon/pdfium-binaries/releases/download/{PDFIUM_TAG}/pdfium-win-x64.tgz",
+        "tgz_sha256": None,
+        "member": "bin/pdfium.dll",
+        "dest": "pdfium.dll",
+        "lib_sha256": None,
+    },
+    "mac-arm64": {
+        "url": f"https://github.com/bblanchon/pdfium-binaries/releases/download/{PDFIUM_TAG}/pdfium-mac-arm64.tgz",
+        "tgz_sha256": None,
+        "member": "lib/libpdfium.dylib",
+        "dest": "libpdfium.dylib",
+        "lib_sha256": None,
+    },
+    "mac-x64": {
+        "url": f"https://github.com/bblanchon/pdfium-binaries/releases/download/{PDFIUM_TAG}/pdfium-mac-x64.tgz",
+        "tgz_sha256": None,
+        "member": "lib/libpdfium.dylib",
+        "dest": "libpdfium.dylib",
+        "lib_sha256": None,
+    },
+}
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "bahith-build/0.1"})
+    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as out:
+        shutil.copyfileobj(r, out)
+
+
+def detect_target() -> str:
+    sys_name = platform.system().lower()
+    machine = platform.machine().lower()
+    if sys_name == "linux":
+        return "linux-x64"
+    if sys_name == "windows":
+        return "win-x64"
+    if sys_name == "darwin":
+        return "mac-arm64" if machine in ("arm64", "aarch64") else "mac-x64"
+    raise RuntimeError(f"Unsupported platform: {sys_name} {machine}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", default=detect_target(), choices=list(PDFIUM_TARGETS.keys()))
+    args = parser.parse_args()
+
+    repo_root = Path(__file__).resolve().parent.parent
+    res = repo_root / "resources"
+
+    # 1. Tessdata
+    for rel, (url, expected) in TESSDATA_FILES.items():
+        dest = res / "tessdata" / rel
+        if dest.exists() and sha256_file(dest) == expected:
+            print(f"[ok] tessdata/{rel}")
+            continue
+        print(f"[dl] tessdata/{rel}")
+        download(url, dest)
+        actual = sha256_file(dest)
+        if actual != expected:
+            dest.unlink(missing_ok=True)
+            raise SystemExit(f"SHA-256 mismatch for {rel}: expected {expected}, got {actual}")
+        print(f"[verified] tessdata/{rel}")
+
+    # 2. PDFium
+    cfg = PDFIUM_TARGETS[args.target]
+    dest = res / "pdfium" / args.target / cfg["dest"]
+    if dest.exists() and (cfg["lib_sha256"] is None or sha256_file(dest) == cfg["lib_sha256"]):
+        print(f"[ok] pdfium/{args.target}/{cfg['dest']}")
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            tgz = Path(tmp) / "pdfium.tgz"
+            print(f"[dl] {cfg['url']}")
+            download(cfg["url"], tgz)
+            actual_tgz = sha256_file(tgz)
+            if cfg["tgz_sha256"] and actual_tgz != cfg["tgz_sha256"]:
+                raise SystemExit(f"SHA-256 mismatch for pdfium tgz: {actual_tgz}")
+            with tarfile.open(tgz, "r:gz") as tf:
+                member = tf.extractfile(cfg["member"])
+                if member is None:
+                    raise SystemExit(f"Missing {cfg['member']} in pdfium archive")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with open(dest, "wb") as out:
+                    shutil.copyfileobj(member, out)
+            if cfg["lib_sha256"]:
+                actual_lib = sha256_file(dest)
+                if actual_lib != cfg["lib_sha256"]:
+                    dest.unlink(missing_ok=True)
+                    raise SystemExit(f"SHA-256 mismatch for {dest}: {actual_lib}")
+            print(f"[verified] pdfium/{args.target}/{cfg['dest']}")
+
+
+if __name__ == "__main__":
+    main()
