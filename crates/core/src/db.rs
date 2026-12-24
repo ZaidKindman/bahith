@@ -461,6 +461,173 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
+
+    // ---- Files ----
+
+    pub fn list_folder_files(&self, folder_id: i64) -> CoreResult<Vec<FileRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, folder_id, document_id, rel_path, file_name, norm_name, ext, size, mtime_ns, present
+             FROM files WHERE folder_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![folder_id], |r| {
+            Ok(FileRecord {
+                id: r.get(0)?,
+                folder_id: r.get(1)?,
+                document_id: r.get(2)?,
+                rel_path: r.get(3)?,
+                file_name: r.get(4)?,
+                norm_name: r.get(5)?,
+                ext: r.get(6)?,
+                size: r.get(7)?,
+                mtime_ns: r.get(8)?,
+                present: r.get::<_, i64>(9)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn get_file(&self, file_id: i64) -> CoreResult<Option<FileRecord>> {
+        let rec = self
+            .conn
+            .query_row(
+                "SELECT id, folder_id, document_id, rel_path, file_name, norm_name, ext, size, mtime_ns, present
+                 FROM files WHERE id = ?1",
+                params![file_id],
+                |r| {
+                    Ok(FileRecord {
+                        id: r.get(0)?,
+                        folder_id: r.get(1)?,
+                        document_id: r.get(2)?,
+                        rel_path: r.get(3)?,
+                        file_name: r.get(4)?,
+                        norm_name: r.get(5)?,
+                        ext: r.get(6)?,
+                        size: r.get(7)?,
+                        mtime_ns: r.get(8)?,
+                        present: r.get::<_, i64>(9)? != 0,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(rec)
+    }
+
+    pub fn get_document(&self, document_id: i64) -> CoreResult<Option<DocumentRecord>> {
+        let doc = self
+            .conn
+            .query_row(
+                "SELECT id, content_hash, pipeline_version, page_count, status, error, mean_confidence, extracted_at
+                 FROM documents WHERE id = ?1",
+                params![document_id],
+                |r| {
+                    Ok(DocumentRecord {
+                        id: r.get(0)?,
+                        content_hash: r.get(1)?,
+                        pipeline_version: r.get(2)?,
+                        page_count: r.get(3)?,
+                        status: r.get(4)?,
+                        error: r.get(5)?,
+                        mean_confidence: r.get(6)?,
+                        extracted_at: r.get(7)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(doc)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_file(
+        &self,
+        folder_id: i64,
+        document_id: Option<i64>,
+        rel_path: &str,
+        file_name: &str,
+        norm_name: &str,
+        ext: &str,
+        size: i64,
+        mtime_ns: i64,
+        present: bool,
+    ) -> CoreResult<i64> {
+        self.conn.execute(
+            "INSERT INTO files (folder_id, document_id, rel_path, file_name, norm_name, ext, size, mtime_ns, present)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(folder_id, rel_path) DO UPDATE SET
+               document_id = excluded.document_id,
+               file_name = excluded.file_name,
+               norm_name = excluded.norm_name,
+               ext = excluded.ext,
+               size = excluded.size,
+               mtime_ns = excluded.mtime_ns,
+               present = excluded.present",
+            params![
+                folder_id,
+                document_id,
+                rel_path,
+                file_name,
+                norm_name,
+                ext,
+                size,
+                mtime_ns,
+                if present { 1 } else { 0 }
+            ],
+        )?;
+        let id: i64 = self.conn.query_row(
+            "SELECT id FROM files WHERE folder_id = ?1 AND rel_path = ?2",
+            params![folder_id, rel_path],
+            |r| r.get(0),
+        )?;
+        Ok(id)
+    }
+
+    pub fn set_file_present(&self, file_id: i64, present: bool) -> CoreResult<()> {
+        self.conn.execute(
+            "UPDATE files SET present = ?1 WHERE id = ?2",
+            params![if present { 1 } else { 0 }, file_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_failed_files(&self, folder_id: i64) -> CoreResult<Vec<FailedFileRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT fl.id, fl.rel_path, fl.file_name, fl.ext, d.id, COALESCE(d.error, 'corrupt')
+             FROM files fl
+             JOIN documents d ON d.id = fl.document_id
+             WHERE fl.folder_id = ?1 AND fl.present = 1 AND d.status = 'failed'
+             ORDER BY fl.rel_path ASC",
+        )?;
+        let rows = stmt.query_map(params![folder_id], |r| {
+            Ok(FailedFileRecord {
+                file_id: r.get(0)?,
+                rel_path: r.get(1)?,
+                file_name: r.get(2)?,
+                ext: r.get(3)?,
+                document_id: r.get(4)?,
+                error_code: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn reset_failed_documents(&self, folder_id: i64) -> CoreResult<usize> {
+        let n = self.conn.execute(
+            "UPDATE documents SET status = 'pending', error = NULL
+             WHERE status = 'failed'
+               AND id IN (SELECT document_id FROM files WHERE folder_id = ?1 AND present = 1 AND document_id IS NOT NULL)",
+            params![folder_id],
+        )?;
+        Ok(n)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FailedFileRecord {
+    pub file_id: i64,
+    pub rel_path: String,
+    pub file_name: String,
+    pub ext: String,
+    pub document_id: i64,
+    pub error_code: String,
 }
 
 #[cfg(test)]

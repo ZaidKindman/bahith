@@ -12,7 +12,7 @@
   - `xberg 1.5.5` (`office`, `excel`): Cleanly extracted Arabic from `.docx`, `.odt`, `.doc`, and `.ods`.
   - `rusqlite 0.44.0` (`bundled`): FTS5 trigram matched Arabic substring `"مخزن"` in `"والمخزن"`.
 - [x] **M1 Core**: Database (`rusqlite 0.44.0` bundled + FTS5 trigram + WAL + migrations), Arabic normalization (rules 1-6 + light mode + char offset map), all unit tests passing.
-- [ ] **M2 Core**: Scanning, incremental indexing, text/office/PDF extractors.
+- [x] **M2 Core**: Scanning (`walkdir`, skip hidden/`~$`/app-data/excluded), incremental indexing (size/mtime fast-skip + BLAKE3 hash reuse), text (UTF-8/UTF-16/Windows-1256), office (`xberg` + `calamine`/zip-XML/RTF fallbacks + zip-bomb guard), PDFium singleton & encrypted PDF detection, real Arabic fixtures committed. 16/16 tests passing.
 - [ ] **M3 OCR**: Tesseract `OcrEngine`, PDF page decisions, embedded image OCR, OCR eval.
 - [ ] **M4 Workers**: Subprocess `--extract-worker`, JSON-lines IPC, timeouts, pause/cancel/resume.
 - [ ] **M5 Search & Export**: FTS5 + LIKE search, snippets, filters, export, full CLI.
