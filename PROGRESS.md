@@ -11,7 +11,7 @@
   - PDFium (`pdfium-render 0.9.8` + `chromium/8230` `libpdfium.so`): Extracted text and rendered 300-DPI PNG.
   - `xberg 1.5.5` (`office`, `excel`): Cleanly extracted Arabic from `.docx`, `.odt`, `.doc`, and `.ods`.
   - `rusqlite 0.44.0` (`bundled`): FTS5 trigram matched Arabic substring `"مخزن"` in `"والمخزن"`.
-- [ ] **M1 Core**: Database, migrations, Arabic normalization, offset map, tests.
+- [x] **M1 Core**: Database (`rusqlite 0.44.0` bundled + FTS5 trigram + WAL + migrations), Arabic normalization (rules 1-6 + light mode + char offset map), all unit tests passing.
 - [ ] **M2 Core**: Scanning, incremental indexing, text/office/PDF extractors.
 - [ ] **M3 OCR**: Tesseract `OcrEngine`, PDF page decisions, embedded image OCR, OCR eval.
 - [ ] **M4 Workers**: Subprocess `--extract-worker`, JSON-lines IPC, timeouts, pause/cancel/resume.
