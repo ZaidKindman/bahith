@@ -1,13 +1,286 @@
+use bahith_core::db::Database;
+use bahith_core::export::{ExportOptions, export_files};
+use bahith_core::indexer::{IndexConfig, IndexControl, index_folder_with_workers};
+use bahith_core::ocr::OcrQuality;
+use bahith_core::scan::{ScanOptions, now_unix_secs};
+use bahith_core::search::{QueryMode, SearchQuery, SortBy, search_folder};
 use bahith_core::worker::run_worker_loop;
+use clap::{Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+#[derive(Parser)]
+#[command(
+    name = "bahith",
+    about = "Bahith (باحث) offline Arabic document search CLI"
+)]
+struct Cli {
+    /// Internal mode: run as an isolated extraction worker over stdin/stdout JSON lines.
+    #[arg(long, hide = true)]
+    extract_worker: bool,
+
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum CliQuality {
+    Fast,
+    Accurate,
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum CliMode {
+    Phrase,
+    All,
+    Any,
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum CliSort {
+    Relevance,
+    Name,
+    Date,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Index a folder recursively.
+    Index {
+        dir: PathBuf,
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        workers: Option<usize>,
+        #[arg(long, value_enum, default_value_t = CliQuality::Accurate)]
+        quality: CliQuality,
+        #[arg(long)]
+        always_ocr_pdf: bool,
+    },
+    /// Search an indexed folder.
+    Search {
+        dir: PathBuf,
+        query: String,
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = CliMode::Phrase)]
+        mode: CliMode,
+        #[arg(long)]
+        exact: bool,
+        #[arg(long)]
+        no_filenames: bool,
+        #[arg(long, value_delimiter = ',')]
+        ext: Vec<String>,
+        #[arg(long)]
+        subfolder: Option<String>,
+        #[arg(long, value_enum, default_value_t = CliSort::Relevance)]
+        sort: CliSort,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Copy matching files for a query into a destination folder (never overwrites).
+    Export {
+        dir: PathBuf,
+        query: String,
+        dest: PathBuf,
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        flat: bool,
+    },
+    /// List unreadable/failed files in an indexed folder.
+    Failed {
+        dir: PathBuf,
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
+}
+
+fn default_db_path() -> PathBuf {
+    std::env::temp_dir().join("bahith-cli.db")
+}
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--extract-worker") {
+    let cli = Cli::parse();
+
+    if cli.extract_worker {
         if let Err(e) = run_worker_loop() {
             eprintln!("worker error: {e}");
             std::process::exit(1);
         }
         return;
     }
-    println!("bahith cli");
+
+    let Some(cmd) = cli.command else {
+        eprintln!("Run `bahith --help` for usage.");
+        std::process::exit(2);
+    };
+
+    if let Err(e) = run_cmd(cmd) {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
+    match cmd {
+        Commands::Index {
+            dir,
+            db,
+            workers,
+            quality,
+            always_ocr_pdf,
+        } => {
+            let db_path = db.unwrap_or_else(default_db_path);
+            let mut database = Database::open(&db_path)?;
+            let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+            let folder_id =
+                database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?;
+            let exe = std::env::current_exe()?;
+            let cfg = IndexConfig {
+                worker_exe: exe,
+                worker_count: workers.unwrap_or_else(IndexConfig::default_worker_count),
+                page_timeout_secs: 60,
+                ocr_quality: match quality {
+                    CliQuality::Fast => OcrQuality::Fast,
+                    CliQuality::Accurate => OcrQuality::Accurate,
+                },
+                always_ocr_pdf,
+                pdfium_dir: None,
+                tessdata_dir: None,
+                scan_options: ScanOptions::default(),
+            };
+            let stats = index_folder_with_workers(
+                &mut database,
+                folder_id,
+                &canon,
+                &cfg,
+                IndexControl::new(),
+                |_| {},
+            )?;
+            println!("{}", serde_json::to_string_pretty(&stats)?);
+        }
+        Commands::Search {
+            dir,
+            query,
+            db,
+            mode,
+            exact,
+            no_filenames,
+            ext,
+            subfolder,
+            sort,
+            limit,
+            json,
+        } => {
+            let db_path = db.unwrap_or_else(default_db_path);
+            let database = Database::open(&db_path)?;
+            let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+            let folder_id =
+                database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?;
+            let resp = search_folder(
+                &database,
+                &SearchQuery {
+                    folder_id,
+                    query,
+                    mode: match mode {
+                        CliMode::Phrase => QueryMode::Phrase,
+                        CliMode::All => QueryMode::AllWords,
+                        CliMode::Any => QueryMode::AnyWord,
+                    },
+                    search_filenames: !no_filenames,
+                    exact_letters: exact,
+                    file_types: ext,
+                    subfolder,
+                    modified_after_ns: None,
+                    modified_before_ns: None,
+                    sort: match sort {
+                        CliSort::Relevance => SortBy::Relevance,
+                        CliSort::Name => SortBy::Name,
+                        CliSort::Date => SortBy::Date,
+                    },
+                    limit,
+                    offset: 0,
+                },
+            )?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&resp)?);
+            } else {
+                println!("Total files: {}", resp.total_files);
+                for h in &resp.hits {
+                    let snip: String = h
+                        .snippet
+                        .iter()
+                        .map(|s| {
+                            if s.highlighted {
+                                format!("[{}]", s.text)
+                            } else {
+                                s.text.clone()
+                            }
+                        })
+                        .collect();
+                    println!(
+                        "- {} (page {}, matches {}): {}",
+                        h.rel_path, h.first_page_no, h.match_count, snip
+                    );
+                }
+            }
+        }
+        Commands::Export {
+            dir,
+            query,
+            dest,
+            db,
+            flat,
+        } => {
+            let db_path = db.unwrap_or_else(default_db_path);
+            let database = Database::open(&db_path)?;
+            let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+            let folder_id =
+                database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?;
+            let resp = search_folder(
+                &database,
+                &SearchQuery {
+                    folder_id,
+                    query,
+                    mode: QueryMode::Phrase,
+                    search_filenames: true,
+                    exact_letters: false,
+                    file_types: vec![],
+                    subfolder: None,
+                    modified_after_ns: None,
+                    modified_before_ns: None,
+                    sort: SortBy::Relevance,
+                    limit: 100_000,
+                    offset: 0,
+                },
+            )?;
+            let ids: Vec<i64> = resp.hits.iter().map(|h| h.file_id).collect();
+            let summary = export_files(
+                &database,
+                &ExportOptions {
+                    folder_id,
+                    file_ids: ids,
+                    destination: dest,
+                    keep_structure: !flat,
+                },
+                Arc::new(AtomicBool::new(false)),
+                |_| {},
+            )?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
+        Commands::Failed { dir, db } => {
+            let db_path = db.unwrap_or_else(default_db_path);
+            let database = Database::open(&db_path)?;
+            let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+            let folder_id =
+                database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?;
+            let failed = database.list_failed_files(folder_id)?;
+            println!("{}", serde_json::to_string_pretty(&failed)?);
+        }
+    }
+    Ok(())
 }

@@ -280,6 +280,7 @@ dependencies = [
  "clap",
  "serde_json",
  "tempfile",
+ "walkdir",
 ]
 
 [[package]]

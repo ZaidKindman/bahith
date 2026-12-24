@@ -1,10 +1,12 @@
 pub mod db;
 pub mod error;
+pub mod export;
 pub mod extract;
 pub mod indexer;
 pub mod normalize;
 pub mod ocr;
 pub mod scan;
+pub mod search;
 pub mod worker;
 
 pub const PIPELINE_VERSION: i64 = 1;
