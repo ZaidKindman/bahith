@@ -35,6 +35,8 @@ pub fn app_anchor_dir() -> Option<PathBuf> {
 
 /// On Windows portable-full builds, if `webview2/` exists beside the executable,
 /// point WebView2 to that Fixed Version runtime BEFORE creating any window.
+/// On Windows portable zip (without bundled `webview2/`), if the system WebView2 Runtime
+/// is missing, display a readable Arabic message box and exit cleanly.
 pub fn configure_portable_webview2() {
     #[cfg(target_os = "windows")]
     {
@@ -45,7 +47,42 @@ pub fn configure_portable_webview2() {
                 unsafe {
                     std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &wv2);
                 }
+                return;
             }
+        }
+        // Check common EdgeWebView2 install paths; if absent, show Arabic MessageBoxW.
+        let has_system_wv2 = [
+            std::env::var_os("ProgramFiles(x86)").map(PathBuf::from),
+            std::env::var_os("ProgramFiles").map(PathBuf::from),
+            std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|base| base.join("Microsoft/EdgeWebView/Application").is_dir());
+
+        if !has_system_wv2 {
+            #[link(name = "user32")]
+            unsafe extern "system" {
+                fn MessageBoxW(
+                    hwnd: *mut core::ffi::c_void,
+                    text: *const u16,
+                    caption: *const u16,
+                    utype: u32,
+                ) -> i32;
+            }
+            let title: Vec<u16> = "باحث\0".encode_utf16().collect();
+            let msg: Vec<u16> = "يتطلب تطبيق باحث مكوّن Microsoft Edge WebView2 لتشغيله.\nيرجى استخدام النسخة الكاملة (portable-full) أو المثبّت الرسمي (Setup.exe).\0"
+                .encode_utf16()
+                .collect();
+            unsafe {
+                MessageBoxW(
+                    core::ptr::null_mut(),
+                    msg.as_ptr(),
+                    title.as_ptr(),
+                    0x0000_0010,
+                );
+            }
+            std::process::exit(1);
         }
     }
 }

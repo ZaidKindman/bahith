@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": {
+      "../resources/tessdata/best/*": "tessdata/best/",
+      "../resources/tessdata/fast/*": "tessdata/fast/",
+      "../resources/pdfium/win-x64/*": "pdfium/"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      }
+    }
+  }
+}
