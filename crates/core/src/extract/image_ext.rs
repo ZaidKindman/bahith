@@ -2,7 +2,10 @@ use crate::error::{CoreError, CoreResult};
 use crate::extract::{ExtractOptions, ExtractedPage, Extractor, PageSink, PageSource};
 use crate::limits::MAX_IMAGE_PIXELS;
 use crate::ocr::OcrEngine;
-use image::ImageReader;
+use exif::{In, Reader as ExifReader, Tag};
+use image::{DynamicImage, ImageReader};
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 
 pub struct ImageExtractor;
@@ -54,8 +57,10 @@ impl Extractor for ImageExtractor {
             return Ok(());
         }
 
-        let img = image::open(path)
+        let mut img = image::open(path)
             .map_err(|e| CoreError::Corrupt(format!("image decode failed: {e}")))?;
+        img = apply_exif_orientation(path, img);
+
         let page = engine.recognize(&img)?;
         sink.on_page(ExtractedPage {
             page_no: 1,
@@ -63,5 +68,31 @@ impl Extractor for ImageExtractor {
             source: PageSource::Ocr,
             confidence: Some(f64::from(page.confidence)),
         })
+    }
+}
+
+fn apply_exif_orientation(path: &Path, img: DynamicImage) -> DynamicImage {
+    let Ok(file) = File::open(path) else {
+        return img;
+    };
+    let mut buf = BufReader::new(file);
+    let Ok(exif) = ExifReader::new().read_from_container(&mut buf) else {
+        return img;
+    };
+    let Some(field) = exif.get_field(Tag::Orientation, In::PRIMARY) else {
+        return img;
+    };
+    let Some(val) = field.value.get_uint(0) else {
+        return img;
+    };
+    match val {
+        2 => img.fliph(),
+        3 => img.rotate180(),
+        4 => img.flipv(),
+        5 => img.rotate90().fliph(),
+        6 => img.rotate90(),
+        7 => img.rotate270().fliph(),
+        8 => img.rotate270(),
+        _ => img,
     }
 }

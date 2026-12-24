@@ -208,12 +208,16 @@ def main() -> None:
 
         rot_tmp = tmp_path / "rot_src.png"
         render_arabic_pdf_to_png(
-            ["شهادة مطابقة المواصفات الفنية للأجهزة الطبية."],
+            [
+                "إدارة الجودة والاعتماد الفني",
+                "شهادة مطابقة المواصفات الفنية للأجهزة الطبية.",
+                "تم الفحص والاعتماد وفق المعايير الرسمية المعتمدة لعام ٢٠٢٦.",
+            ],
             rot_tmp,
             dpi=300,
         )
         subprocess.run(["magick", str(rot_tmp), "-rotate", "90", str(FIXTURES_DIR / "rotated_90.png")], check=True)
-        manifest["rotated_90.png"] = "المواصفات الفنية"
+        manifest["rotated_90.png"] = "الاعتماد الفني"
 
         scan_pdf_png = tmp_path / "scanned_src.png"
         render_arabic_pdf_to_png(

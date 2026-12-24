@@ -1,6 +1,9 @@
-use crate::error::CoreResult;
-use image::DynamicImage;
+use crate::error::{CoreError, CoreResult};
+use image::{DynamicImage, GrayImage, imageops};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use xberg_tesseract::TesseractAPI;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -20,4 +23,342 @@ pub struct OcrPage {
 /// without changing the extraction pipeline.
 pub trait OcrEngine: Send + Sync {
     fn recognize(&self, image: &DynamicImage) -> CoreResult<OcrPage>;
+}
+
+/// Static Tesseract OCR engine (`ara+eng`) using bundled tessdata models.
+/// Never relies on system `TESSDATA_PREFIX`.
+pub struct TesseractOcrEngine {
+    tessdata_dir: PathBuf,
+    api: Mutex<TesseractAPI>,
+}
+
+impl TesseractOcrEngine {
+    pub fn new(quality: OcrQuality, explicit_dir: Option<&Path>) -> CoreResult<Self> {
+        let dir = locate_tessdata_dir(quality, explicit_dir)?;
+        let api = TesseractAPI::new()
+            .map_err(|e| CoreError::Corrupt(format!("tesseract new failed: {e}")))?;
+        api.init(&dir, "ara+eng").map_err(|e| {
+            CoreError::Corrupt(format!("tesseract init failed at {}: {e}", dir.display()))
+        })?;
+        let _ = api.set_variable("user_defined_dpi", "300");
+        Ok(Self {
+            tessdata_dir: dir,
+            api: Mutex::new(api),
+        })
+    }
+
+    pub fn tessdata_dir(&self) -> &Path {
+        &self.tessdata_dir
+    }
+
+    fn detect_orientation(&self, gray: &GrayImage) -> Option<i32> {
+        let osd = TesseractAPI::new().ok()?;
+        osd.init(&self.tessdata_dir, "osd").ok()?;
+        let (w, h) = gray.dimensions();
+        osd.set_image(gray.as_raw(), w as i32, h as i32, 1, w as i32)
+            .ok()?;
+        let _ = osd.set_source_resolution(300);
+        let (orient_deg, orient_conf, _script, _script_conf) = osd.detect_os().ok()?;
+        if orient_conf >= 1.5 && matches!(orient_deg, 90 | 180 | 270) {
+            Some(orient_deg)
+        } else {
+            None
+        }
+    }
+
+    fn recognize_gray(&self, gray: &GrayImage) -> CoreResult<OcrPage> {
+        let api = self
+            .api
+            .lock()
+            .map_err(|_| CoreError::Corrupt("tesseract lock poisoned".to_string()))?;
+        let (w, h) = gray.dimensions();
+        api.set_image(gray.as_raw(), w as i32, h as i32, 1, w as i32)
+            .map_err(|e| CoreError::Corrupt(format!("tesseract set_image failed: {e}")))?;
+        let _ = api.set_source_resolution(300);
+        let text = api
+            .get_utf8_text()
+            .map_err(|e| CoreError::Corrupt(format!("tesseract get_utf8_text failed: {e}")))?;
+        let conf = api.mean_text_conf().unwrap_or(0) as f32;
+        Ok(OcrPage {
+            text: text.trim().to_string(),
+            confidence: conf.clamp(0.0, 100.0),
+        })
+    }
+}
+
+impl OcrEngine for TesseractOcrEngine {
+    fn recognize(&self, image: &DynamicImage) -> CoreResult<OcrPage> {
+        let mut gray = preprocess_for_ocr(image);
+
+        // 1. Try OSD orientation detection when image is large enough
+        if let Some(deg) = self.detect_orientation(&gray) {
+            gray = rotate_gray(&gray, deg);
+        }
+
+        let mut best = self.recognize_gray(&gray)?;
+        let mut best_score = score_ocr_page(&best);
+
+        // 2. Fallback orientation probe if OSD missed a rotated scan (e.g. single-line page).
+        // Probe on a max-1600px copy so it is fast and avoids tall-glyph splitting.
+        if best.confidence < 78.0 || count_meaningful_chars(&best.text) < 15 {
+            let probe_base = downscale_if_larger(&gray, 1600);
+            let mut best_deg = 0;
+            for deg in [0, 270, 90, 180] {
+                let candidate_img = if deg == 0 {
+                    probe_base.clone()
+                } else {
+                    rotate_gray(&probe_base, deg)
+                };
+                if let Ok(cand) = self.recognize_gray(&candidate_img) {
+                    let s = score_ocr_page(&cand);
+                    if s > best_score {
+                        best = cand;
+                        best_score = s;
+                        best_deg = deg;
+                    }
+                }
+            }
+            if best_deg != 0 {
+                gray = rotate_gray(&gray, best_deg);
+            }
+        }
+
+        // 3. Large-font / high-res fallback: Tesseract LSTM can split very tall glyphs (>60px)
+        // vertically into two lines; if confidence is still below 90 on a large image (>1800px),
+        // retry at 1500px longest side and keep whichever scores better.
+        let (w, h) = gray.dimensions();
+        if best.confidence < 90.0 && w.max(h) > 1800 {
+            let resized = downscale_if_larger(&gray, 1500);
+            if let Ok(cand) = self.recognize_gray(&resized)
+                && score_ocr_page(&cand) > best_score
+            {
+                best = cand;
+            }
+        }
+
+        Ok(best)
+    }
+}
+
+fn downscale_if_larger(gray: &GrayImage, max_side: u32) -> GrayImage {
+    let (w, h) = gray.dimensions();
+    let longest = w.max(h);
+    if longest <= max_side {
+        return gray.clone();
+    }
+    let scale = max_side as f32 / longest as f32;
+    let nw = ((w as f32) * scale).round().max(1.0) as u32;
+    let nh = ((h as f32) * scale).round().max(1.0) as u32;
+    imageops::resize(gray, nw, nh, imageops::FilterType::Lanczos3)
+}
+
+fn score_ocr_page(page: &OcrPage) -> f32 {
+    let meaningful = count_meaningful_chars(&page.text);
+    if meaningful == 0 {
+        return 0.0;
+    }
+    // Prefer high confidence and coherent alphanumeric text over noisy punctuation fragments
+    let non_ws = page
+        .text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .count()
+        .max(1);
+    let coherence = meaningful as f32 / non_ws as f32;
+    page.confidence * coherence * (meaningful.min(60) as f32).sqrt()
+}
+
+fn count_meaningful_chars(s: &str) -> usize {
+    s.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+fn rotate_gray(img: &GrayImage, deg_cw: i32) -> GrayImage {
+    match deg_cw.rem_euclid(360) {
+        90 => imageops::rotate90(img),
+        180 => imageops::rotate180(img),
+        270 => imageops::rotate270(img),
+        _ => img.clone(),
+    }
+}
+
+/// Preprocess an image for Tesseract LSTM OCR:
+/// - Convert to grayscale (do not force hard binarization, which hurts anti-aliased Arabic glyphs)
+/// - Upscale small images (< 1000 px on longest side) 2x with Lanczos3, capped at 4000 px.
+pub fn preprocess_for_ocr(image: &DynamicImage) -> GrayImage {
+    let gray = image.to_luma8();
+    let (w, h) = gray.dimensions();
+    let longest = w.max(h);
+    if longest > 0 && longest < 1000 {
+        let scale = (2.0_f32).min(4000.0 / longest as f32);
+        let nw = ((w as f32) * scale).round() as u32;
+        let nh = ((h as f32) * scale).round() as u32;
+        imageops::resize(&gray, nw, nh, imageops::FilterType::Lanczos3)
+    } else if longest > 4000 {
+        let scale = 4000.0 / longest as f32;
+        let nw = ((w as f32) * scale).round() as u32;
+        let nh = ((h as f32) * scale).round() as u32;
+        imageops::resize(&gray, nw, nh, imageops::FilterType::Lanczos3)
+    } else {
+        gray
+    }
+}
+
+/// Locate the bundled tessdata directory for the requested quality.
+/// Never reads system `TESSDATA_PREFIX`.
+pub fn locate_tessdata_dir(
+    quality: OcrQuality,
+    explicit_dir: Option<&Path>,
+) -> CoreResult<PathBuf> {
+    let sub = match quality {
+        OcrQuality::Fast => "fast",
+        OcrQuality::Accurate => "best",
+    };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(d) = explicit_dir {
+        candidates.push(d.join(sub));
+        candidates.push(d.to_path_buf());
+    }
+    if let Ok(env_dir) = std::env::var("BAHITH_TESSDATA_DIR") {
+        let p = PathBuf::from(env_dir);
+        candidates.push(p.join(sub));
+        candidates.push(p);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        candidates.push(exe_dir.join("tessdata").join(sub));
+        candidates.push(exe_dir.join("resources").join("tessdata").join(sub));
+        #[cfg(target_os = "macos")]
+        {
+            candidates.push(exe_dir.join("../Resources/tessdata").join(sub));
+        }
+    }
+    candidates.push(PathBuf::from("resources/tessdata").join(sub));
+    candidates.push(PathBuf::from("../../resources/tessdata").join(sub));
+    if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
+        candidates.push(
+            PathBuf::from(manifest)
+                .join("../../resources/tessdata")
+                .join(sub),
+        );
+    }
+
+    for dir in candidates {
+        if dir.join("ara.traineddata").exists() && dir.join("eng.traineddata").exists() {
+            return Ok(dir);
+        }
+    }
+
+    Err(CoreError::Corrupt(format!(
+        "bundled tessdata ({sub}) not found"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+    use crate::extract::ExtractOptions;
+    use crate::normalize::normalize;
+    use crate::scan::{ScanOptions, index_folder_in_process, now_unix_secs};
+
+    fn levenshtein<T: PartialEq>(a: &[T], b: &[T]) -> usize {
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        let mut curr = vec![0usize; b.len() + 1];
+        for (i, ca) in a.iter().enumerate() {
+            curr[0] = i + 1;
+            for (j, cb) in b.iter().enumerate() {
+                let cost = usize::from(ca != cb);
+                curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+            }
+            std::mem::swap(&mut prev, &mut curr);
+        }
+        prev[b.len()]
+    }
+
+    fn eval_accuracy(gt_norm: &str, pred_norm: &str) -> (f64, f64) {
+        let gt_chars: Vec<char> = gt_norm.chars().collect();
+        let pred_chars: Vec<char> = pred_norm.chars().collect();
+        let char_dist = levenshtein(&gt_chars, &pred_chars);
+        let char_acc = 1.0 - (char_dist as f64 / gt_chars.len().max(1) as f64);
+
+        let gt_words: Vec<&str> = gt_norm.split_whitespace().collect();
+        let pred_words: Vec<&str> = pred_norm.split_whitespace().collect();
+        let word_dist = levenshtein(&gt_words, &pred_words);
+        let word_acc = 1.0 - (word_dist as f64 / gt_words.len().max(1) as f64);
+        (char_acc.max(0.0) * 100.0, word_acc.max(0.0) * 100.0)
+    }
+
+    #[test]
+    fn m3_ocr_eval_accuracy_and_all_ocr_fixtures() {
+        let engine = TesseractOcrEngine::new(OcrQuality::Accurate, None)
+            .expect("bundled tessdata_best should load");
+
+        // 1. OCR Evaluation on tests/ocr_eval/
+        let eval_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ocr_eval");
+        let gt = std::fs::read_to_string(eval_dir.join("ground_truth.txt")).unwrap();
+        let gt_norm = normalize(&gt);
+
+        for name in ["clean_300dpi.png", "clean_150dpi.png", "rotated_300dpi.png"] {
+            let img = image::open(eval_dir.join(name)).unwrap();
+            let res = engine.recognize(&img).unwrap();
+            let pred_norm = normalize(&res.text);
+            let (char_acc, word_acc) = eval_accuracy(&gt_norm, &pred_norm);
+            eprintln!(
+                "[OCR_EVAL] {name}: char_acc={char_acc:.2}% word_acc={word_acc:.2}% conf={:.1}",
+                res.confidence
+            );
+            if name == "clean_300dpi.png" {
+                assert!(
+                    word_acc >= 90.0,
+                    "clean 300 DPI word accuracy {word_acc:.2}% below 90% target; got: {pred_norm}"
+                );
+            }
+        }
+
+        // 2. Full fixture folder indexing WITH OCR enabled
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let mut db = Database::open_in_memory().unwrap();
+        let folder_id = db
+            .upsert_folder(&fixtures.to_string_lossy(), None, now_unix_secs())
+            .unwrap();
+
+        let stats = index_folder_in_process(
+            &mut db,
+            folder_id,
+            &fixtures,
+            &ScanOptions::default(),
+            &ExtractOptions::default(),
+            Some(&engine),
+        )
+        .unwrap();
+        assert!(stats.extracted >= 18);
+
+        let ocr_checks = [
+            ("invoice_scan.png", "مستودع الجنوبي"),
+            ("receipt.jpg", "النقل البري"),
+            ("rotated_90.png", "الاعتماد الفني"),
+            ("scanned_doc.pdf", "التعاون المشترك"),
+            ("circular.pdf", "السلامه المهنيه"),
+            ("with_embedded_scan.docx", "موافقه المدير"),
+        ];
+        let files = db.list_folder_files(folder_id).unwrap();
+        for (rel, expected_norm) in ocr_checks {
+            let f = files
+                .iter()
+                .find(|x| x.rel_path == rel)
+                .unwrap_or_else(|| panic!("missing {rel}"));
+            let doc_id = f.document_id.unwrap();
+            let pages = db.get_document_pages(doc_id).unwrap();
+            let all_norm: String = pages
+                .iter()
+                .map(|p| p.norm_text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                all_norm.contains(expected_norm),
+                "OCR fixture {rel} missing '{expected_norm}'; got: '{all_norm}'"
+            );
+        }
+    }
 }

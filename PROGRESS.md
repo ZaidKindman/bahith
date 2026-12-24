@@ -13,7 +13,12 @@
   - `rusqlite 0.44.0` (`bundled`): FTS5 trigram matched Arabic substring `"مخزن"` in `"والمخزن"`.
 - [x] **M1 Core**: Database (`rusqlite 0.44.0` bundled + FTS5 trigram + WAL + migrations), Arabic normalization (rules 1-6 + light mode + char offset map), all unit tests passing.
 - [x] **M2 Core**: Scanning (`walkdir`, skip hidden/`~$`/app-data/excluded), incremental indexing (size/mtime fast-skip + BLAKE3 hash reuse), text (UTF-8/UTF-16/Windows-1256), office (`xberg` + `calamine`/zip-XML/RTF fallbacks + zip-bomb guard), PDFium singleton & encrypted PDF detection, real Arabic fixtures committed. 16/16 tests passing.
-- [ ] **M3 OCR**: Tesseract `OcrEngine`, PDF page decisions, embedded image OCR, OCR eval.
+- [x] **M3 OCR**: Static `TesseractOcrEngine` (`ara+eng` + `osd` orientation detection + EXIF rotation + high-res fallback), PDF page-by-page OCR decisions (scanned, broken encoding, reversed/fragmented Arabic, large images), embedded DOCX/ODT image OCR.
+  - **Measured OCR Accuracy (`tests/ocr_eval/`, normalized)**:
+    - `clean_300dpi.png`: **99.63% char accuracy / 97.37% word accuracy** (confidence 91.0, target ≥ 90%)
+    - `clean_150dpi.png`: **97.79% char accuracy / 97.37% word accuracy** (confidence 90.0)
+    - `rotated_300dpi.png` (2.5° skew): **100.00% char accuracy / 100.00% word accuracy** (confidence 90.0)
+  - All 6 OCR fixtures (`invoice_scan.png`, `receipt.jpg`, `rotated_90.png`, `scanned_doc.pdf`, `circular.pdf`, `with_embedded_scan.docx`) verified passing.
 - [ ] **M4 Workers**: Subprocess `--extract-worker`, JSON-lines IPC, timeouts, pause/cancel/resume.
 - [ ] **M5 Search & Export**: FTS5 + LIKE search, snippets, filters, export, full CLI.
 - [ ] **M6 Tauri & UI**: Tauri 2 backend commands/events, complete Arabic RTL Svelte 5 UI.
