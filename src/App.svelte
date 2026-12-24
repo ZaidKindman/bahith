@@ -1,0 +1,753 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { api } from "./lib/api";
+  import { AR, errorReason, fmt } from "./lib/ar";
+  import type {
+    AppSettings,
+    DataLocationInfo,
+    DocumentTextResponse,
+    ExportProgressPayload,
+    ExportSummary,
+    FailedFileRecord,
+    FolderRecord,
+    QueryMode,
+    ScanProgressPayload,
+    SearchHit,
+    SortBy,
+    ThemeMode,
+  } from "./lib/types";
+  import StartScreen from "./components/StartScreen.svelte";
+  import FailedDialog from "./components/FailedDialog.svelte";
+  import SettingsDialog from "./components/SettingsDialog.svelte";
+  import ExportDialog from "./components/ExportDialog.svelte";
+
+  // App state
+  let folders = $state<FolderRecord[]>([]);
+  let activeFolder = $state<FolderRecord | null>(null);
+  let settings = $state<AppSettings>({
+    ocr_quality: "accurate",
+    always_ocr_pdf: false,
+    exact_letters: false,
+    excluded_subfolders: [],
+    worker_count: 2,
+    theme: "system",
+  });
+  let dataLocation = $state<DataLocationInfo | null>(null);
+  let bannerError = $state<string | null>(null);
+
+  // Indexing state
+  let indexing = $state(false);
+  let indexPaused = $state(false);
+  let scanProgress = $state<ScanProgressPayload | null>(null);
+  let failedFiles = $state<FailedFileRecord[]>([]);
+
+  // Search state
+  let query = $state("");
+  let committedQuery = $state("");
+  let mode = $state<QueryMode>("phrase");
+  let typeFilter = $state("");
+  let dateFilter = $state("");
+  let subfolder = $state("");
+  let sort = $state<SortBy>("relevance");
+  let searchFilenames = $state(true);
+  let totalFiles = $state(0);
+  let hits = $state<SearchHit[]>([]);
+  let searching = $state(false);
+  let selectedIds = $state<Set<number>>(new Set());
+
+  // Preview state
+  let activeHit = $state<SearchHit | null>(null);
+  let previewDoc = $state<DocumentTextResponse | null>(null);
+  let previewLoading = $state(false);
+  let showPreviewMobile = $state(false);
+  let activeMatchIdx = $state(0);
+
+  // Dialogs
+  let showSettings = $state(false);
+  let showFailed = $state(false);
+  let showExport = $state(false);
+  let exportTargetIds = $state<number[]>([]);
+  let exportDest = $state("");
+  let exportProgress = $state<ExportProgressPayload | null>(null);
+  let exportSummary = $state<ExportSummary | null>(null);
+  let exporting = $state(false);
+
+  // Virtualized list window (renders visible slice + overscan for 10k+ lists)
+  let listScrollTop = $state(0);
+  let listHeight = $state(600);
+  const ROW_ESTIMATE = 148;
+  let visibleRange = $derived.by(() => {
+    if (hits.length <= 80) return { start: 0, end: hits.length };
+    const start = Math.max(0, Math.floor(listScrollTop / ROW_ESTIMATE) - 10);
+    const visibleCount = Math.ceil(listHeight / ROW_ESTIMATE) + 25;
+    const end = Math.min(hits.length, start + visibleCount);
+    return { start, end };
+  });
+
+  let searchInputEl = $state<HTMLInputElement | null>(null);
+  let previewBodyEl = $state<HTMLDivElement | null>(null);
+
+  function applyTheme(modeVal: ThemeMode) {
+    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    const effective = modeVal === "system" ? (prefersDark ? "dark" : "light") : modeVal;
+    document.documentElement.dataset.theme = effective;
+  }
+
+  onMount(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const mqHandler = () => applyTheme(settings.theme);
+    mq?.addEventListener?.("change", mqHandler);
+
+    const keyHandler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        searchInputEl?.focus();
+        searchInputEl?.select();
+      }
+    };
+    window.addEventListener("keydown", keyHandler);
+
+    let unlisteners: Array<() => void> = [];
+
+    (async () => {
+      try {
+        const [fList, s, loc] = await Promise.all([
+          api.listFolders(),
+          api.getSettings(),
+          api.getDataLocation(),
+        ]);
+        folders = fList;
+        settings = s;
+        dataLocation = loc;
+        applyTheme(s.theme);
+      } catch {
+        // Ignore when running outside Tauri during static preview
+      }
+
+      try {
+        unlisteners.push(
+          await api.onScanProgress((p) => {
+            if (activeFolder && p.folder_id === activeFolder.id) {
+              indexing = true;
+              scanProgress = p;
+            }
+          }),
+        );
+        unlisteners.push(
+          await api.onIndexDone(async (p) => {
+            if (activeFolder && p.folder_id === activeFolder.id) {
+              indexing = false;
+              indexPaused = false;
+              failedFiles = await api.listFailed(activeFolder.id);
+              folders = await api.listFolders();
+              if (committedQuery.trim()) {
+                await runSearch();
+              }
+            }
+          }),
+        );
+        unlisteners.push(
+          await api.onFileFailed(async (p) => {
+            if (activeFolder && p.folder_id === activeFolder.id) {
+              failedFiles = await api.listFailed(activeFolder.id);
+            }
+          }),
+        );
+        unlisteners.push(
+          await api.onExportProgress((p) => {
+            exportProgress = p;
+          }),
+        );
+        const webview = getCurrentWebview();
+        unlisteners.push(
+          await webview.onDragDropEvent(async (ev) => {
+            if (ev.payload.type === "drop" && ev.payload.paths.length > 0) {
+              await openFolderByPath(ev.payload.paths[0]);
+            }
+          }),
+        );
+      } catch {
+        // Non-Tauri browser preview
+      }
+    })();
+
+    return () => {
+      mq?.removeEventListener?.("change", mqHandler);
+      window.removeEventListener("keydown", keyHandler);
+      for (const u of unlisteners) u();
+    };
+  });
+
+  async function chooseFolder() {
+    bannerError = null;
+    try {
+      const folder = await api.chooseFolder();
+      if (folder) {
+        await activateFolder(folder);
+      }
+    } catch (e: any) {
+      bannerError = errorReason(String(e));
+    }
+  }
+
+  async function openFolderByPath(path: string) {
+    bannerError = null;
+    try {
+      const folder = await api.addFolder(path);
+      await activateFolder(folder);
+    } catch (e: any) {
+      bannerError = errorReason(String(e));
+    }
+  }
+
+  async function activateFolder(folder: FolderRecord) {
+    bannerError = null;
+    activeFolder = folder;
+    hits = [];
+    totalFiles = 0;
+    activeHit = null;
+    previewDoc = null;
+    selectedIds = new Set();
+    committedQuery = "";
+    query = "";
+    folders = await api.listFolders();
+    failedFiles = await api.listFailed(folder.id);
+    await startIndexing(folder.id);
+  }
+
+  async function startIndexing(folderId: number) {
+    bannerError = null;
+    indexing = true;
+    indexPaused = false;
+    scanProgress = { folder_id: folderId, done: 0, total: 0, current_file: "" };
+    try {
+      await api.startIndexing(folderId);
+    } catch (e: any) {
+      indexing = false;
+      bannerError = errorReason(String(e));
+    }
+  }
+
+  async function removeFolder(folderId: number) {
+    await api.removeFolder(folderId);
+    folders = await api.listFolders();
+  }
+
+  function computeModifiedAfterNs(): number | null {
+    if (!dateFilter) return null;
+    const nowMs = Date.now();
+    const dayMs = 86_400_000;
+    let deltaMs = 0;
+    if (dateFilter === "7d") deltaMs = 7 * dayMs;
+    else if (dateFilter === "30d") deltaMs = 30 * dayMs;
+    else if (dateFilter === "365d") deltaMs = 365 * dayMs;
+    return deltaMs > 0 ? (nowMs - deltaMs) * 1_000_000 : null;
+  }
+
+  async function runSearch() {
+    if (!activeFolder) return;
+    committedQuery = query;
+    if (!query.trim()) {
+      hits = [];
+      totalFiles = 0;
+      activeHit = null;
+      previewDoc = null;
+      return;
+    }
+    searching = true;
+    bannerError = null;
+    try {
+      const resp = await api.search({
+        folderId: activeFolder.id,
+        query,
+        mode,
+        searchFilenames,
+        exactLetters: settings.exact_letters,
+        fileTypes: typeFilter ? [typeFilter] : [],
+        subfolder: subfolder.trim() || null,
+        modifiedAfterNs: computeModifiedAfterNs(),
+        modifiedBeforeNs: null,
+        sort,
+        limit: 2000,
+        offset: 0,
+      });
+      hits = resp.hits;
+      totalFiles = resp.total_files;
+      selectedIds = new Set();
+      if (hits.length > 0) {
+        await selectHitForPreview(hits[0]);
+      } else {
+        activeHit = null;
+        previewDoc = null;
+      }
+    } catch (e: any) {
+      bannerError = errorReason(String(e));
+    } finally {
+      searching = false;
+    }
+  }
+
+  async function selectHitForPreview(hit: SearchHit) {
+    activeHit = hit;
+    previewLoading = true;
+    activeMatchIdx = 0;
+    try {
+      previewDoc = await api.getDocumentText({
+        fileId: hit.file_id,
+        query: committedQuery,
+        mode,
+        exactLetters: settings.exact_letters,
+      });
+    } catch {
+      previewDoc = null;
+    } finally {
+      previewLoading = false;
+    }
+  }
+
+  function jumpMatch(delta: number) {
+    if (!previewBodyEl) return;
+    const marks = previewBodyEl.querySelectorAll("mark");
+    if (marks.length === 0) return;
+    marks.forEach((m) => m.classList.remove("active-match"));
+    activeMatchIdx = (activeMatchIdx + delta + marks.length) % marks.length;
+    const target = marks[activeMatchIdx];
+    target.classList.add("active-match");
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
+  function toggleSelect(fileId: number) {
+    const next = new Set(selectedIds);
+    if (next.has(fileId)) next.delete(fileId);
+    else next.add(fileId);
+    selectedIds = next;
+  }
+
+  function toggleSelectAll() {
+    if (selectedIds.size === hits.length) {
+      selectedIds = new Set();
+    } else {
+      selectedIds = new Set(hits.map((h) => h.file_id));
+    }
+  }
+
+  function openExportDialog(ids: number[]) {
+    exportTargetIds = ids;
+    exportDest = "";
+    exportProgress = null;
+    exportSummary = null;
+    exporting = false;
+    showExport = true;
+  }
+
+  async function handleStartExport(keepStructure: boolean) {
+    if (!activeFolder || !exportDest) return;
+    exporting = true;
+    exportSummary = null;
+    try {
+      const summary = await api.exportFiles({
+        folderId: activeFolder.id,
+        fileIds: exportTargetIds,
+        destination: exportDest,
+        keepStructure,
+      });
+      exportSummary = summary;
+      if (summary.dest_inside_indexed_folder && summary.excluded_rel_path) {
+        settings = await api.getSettings();
+      }
+    } catch (e: any) {
+      bannerError = errorReason(String(e));
+    } finally {
+      exporting = false;
+    }
+  }
+
+  async function handleSaveSettings(next: AppSettings) {
+    await api.setSettings(next);
+    settings = next;
+    applyTheme(next.theme);
+    if (committedQuery.trim()) {
+      await runSearch();
+    }
+  }
+</script>
+
+{#if !activeFolder}
+  <StartScreen
+    {folders}
+    onChooseFolder={chooseFolder}
+    onOpenFolder={activateFolder}
+    onRemoveFolder={removeFolder}
+    onOpenSettings={() => (showSettings = true)}
+  />
+{:else}
+  <div class="shell">
+    <header class="topbar">
+      <div class="folder-info">
+        <span class="folder-title">
+          <bdi>{activeFolder.path.split(/[\\/]/).filter(Boolean).pop() ?? activeFolder.path}</bdi>
+        </span>
+        <span class="folder-path"><bdi>{activeFolder.path}</bdi></span>
+      </div>
+
+      <div class="topbar-actions">
+        {#if failedFiles.length > 0}
+          <button class="small" onclick={() => (showFailed = true)}>
+            <span class="badge danger">{AR.unreadable}: {failedFiles.length}</span>
+          </button>
+        {/if}
+        <button class="small" onclick={() => activeFolder && startIndexing(activeFolder.id)}>
+          {AR.refresh}
+        </button>
+        <button class="small" onclick={() => (activeFolder = null)}>{AR.changeFolder}</button>
+        <button class="small" onclick={() => (showSettings = true)}>{AR.settings}</button>
+      </div>
+    </header>
+
+    {#if bannerError}
+      <div class="banner-error" role="alert">
+        <span>{bannerError}</span>
+        <button class="ghost small" onclick={() => (bannerError = null)}>{AR.close}</button>
+      </div>
+    {/if}
+
+    <section class="search-section" aria-label={AR.searchButton}>
+      <form
+        class="search-row"
+        onsubmit={(e) => {
+          e.preventDefault();
+          runSearch();
+        }}
+      >
+        <input
+          bind:this={searchInputEl}
+          class="search-input"
+          type="search"
+          placeholder={AR.searchPlaceholder}
+          bind:value={query}
+        />
+        <button type="submit" class="primary" disabled={searching}>{AR.searchButton}</button>
+      </form>
+
+      <div class="filters-row">
+        <select bind:value={mode} onchange={runSearch} aria-label="طريقة البحث">
+          <option value="phrase">{AR.modePhrase}</option>
+          <option value="all_words">{AR.modeAll}</option>
+          <option value="any_word">{AR.modeAny}</option>
+        </select>
+
+        <select bind:value={typeFilter} onchange={runSearch} aria-label="نوع الملف">
+          <option value="">{AR.filterAllTypes}</option>
+          <option value="pdf">{AR.filterPdf}</option>
+          <option value="office">{AR.filterOffice}</option>
+          <option value="images">{AR.filterImages}</option>
+          <option value="text">{AR.filterText}</option>
+        </select>
+
+        <select bind:value={dateFilter} onchange={runSearch} aria-label="تاريخ التعديل">
+          <option value="">{AR.filterAllDates}</option>
+          <option value="7d">{AR.filterWeek}</option>
+          <option value="30d">{AR.filterMonth}</option>
+          <option value="365d">{AR.filterYear}</option>
+        </select>
+
+        <select bind:value={sort} onchange={runSearch} aria-label="الترتيب">
+          <option value="relevance">{AR.sortRelevance}</option>
+          <option value="name">{AR.sortName}</option>
+          <option value="date">{AR.sortDate}</option>
+        </select>
+
+        <input
+          type="text"
+          placeholder={AR.subfolderPlaceholder}
+          bind:value={subfolder}
+          onchange={runSearch}
+          style="inline-size:11rem;"
+        />
+
+        <label class="checkbox-label">
+          <input type="checkbox" bind:checked={searchFilenames} onchange={runSearch} />
+          <span>{AR.searchFilenames}</span>
+        </label>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <section class="results-pane" class:mobile-hidden={showPreviewMobile}>
+        <div class="results-header">
+          <div>
+            <strong>{fmt(AR.resultsCount, { n: totalFiles })}</strong>
+            {#if indexing}
+              <span class="muted" style="margin-inline-start:0.5rem;">· {AR.partialResults}</span>
+            {/if}
+          </div>
+          <div style="display:flex; gap:0.4rem;">
+            {#if hits.length > 0}
+              <button class="ghost small" onclick={toggleSelectAll}>
+                {selectedIds.size === hits.length ? AR.clearSelection : AR.selectAll}
+              </button>
+            {/if}
+            {#if activeHit}
+              <button class="ghost small" onclick={() => (showPreviewMobile = !showPreviewMobile)}>
+                {AR.showPreview}
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        <div
+          class="results-list"
+          bind:clientHeight={listHeight}
+          onscroll={(e) => (listScrollTop = e.currentTarget.scrollTop)}
+        >
+          {#if !committedQuery.trim()}
+            <div class="empty-state">{AR.startSearchingHint}</div>
+          {:else if hits.length === 0 && !searching}
+            <div class="empty-state">{fmt(AR.noResults, { q: committedQuery })}</div>
+          {:else}
+            {#if visibleRange.start > 0}
+              <div style="block-size:{visibleRange.start * ROW_ESTIMATE}px; flex-shrink:0;"></div>
+            {/if}
+            {#each hits.slice(visibleRange.start, visibleRange.end) as hit (hit.file_id)}
+              <article
+                class="result-card"
+                class:selected-card={activeHit?.file_id === hit.file_id}
+                onclick={() => selectHitForPreview(hit)}
+                ondblclick={() => api.openFile(hit.file_id)}
+              >
+                <div class="result-head">
+                  <div class="result-title-wrap">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(hit.file_id)}
+                      onclick={(e) => e.stopPropagation()}
+                      onchange={() => toggleSelect(hit.file_id)}
+                      aria-label={hit.file_name}
+                    />
+                    <span class="result-name"><bdi>{hit.file_name}</bdi></span>
+                    <span class="badge"><bdi>{hit.ext.toUpperCase()}</bdi></span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:0.35rem; flex-shrink:0;">
+                    {#if hit.low_confidence}
+                      <span class="badge warn">{AR.lowConfidence}</span>
+                    {/if}
+                    <span class="badge">{fmt(AR.pageLabel, { n: hit.first_page_no })}</span>
+                  </div>
+                </div>
+
+                <p class="result-snippet doc-text">
+                  {#each hit.snippet as seg}
+                    {#if seg.highlighted}
+                      <mark>{seg.text}</mark>
+                    {:else}
+                      {seg.text}
+                    {/if}
+                  {/each}
+                </p>
+
+                <div class="result-foot">
+                  <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                    <bdi>{hit.rel_path}</bdi> · {fmt(AR.matchesCount, { n: hit.match_count })}
+                  </span>
+                  <div class="result-actions">
+                    <button
+                      class="small"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        api.openFile(hit.file_id);
+                      }}
+                    >
+                      {AR.open}
+                    </button>
+                    <button
+                      class="small"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        api.revealFile(hit.file_id);
+                      }}
+                    >
+                      {AR.reveal}
+                    </button>
+                    {#if hit.ext === "pdf"}
+                      <button
+                        class="small ghost"
+                        onclick={async (e) => {
+                          e.stopPropagation();
+                          await api.reocrFile(hit.file_id);
+                          await selectHitForPreview(hit);
+                        }}
+                      >
+                        {AR.reocrFile}
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              </article>
+            {/each}
+            {#if visibleRange.end < hits.length}
+              <div style="block-size:{(hits.length - visibleRange.end) * ROW_ESTIMATE}px; flex-shrink:0;"></div>
+            {/if}
+          {/if}
+        </div>
+      </section>
+
+      <aside class="preview-pane" class:mobile-hidden={!showPreviewMobile}>
+        <div class="preview-header">
+          <div style="min-inline-size:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            {#if activeHit}
+              <strong><bdi>{activeHit.file_name}</bdi></strong>
+            {:else}
+              <span class="muted">{AR.showPreview}</span>
+            {/if}
+          </div>
+          <div style="display:flex; gap:0.35rem;">
+            {#if previewDoc}
+              <button class="small" onclick={() => jumpMatch(-1)}>{AR.prevMatch}</button>
+              <button class="small" onclick={() => jumpMatch(1)}>{AR.nextMatch}</button>
+            {/if}
+            {#if showPreviewMobile}
+              <button class="small" onclick={() => (showPreviewMobile = false)}>{AR.hidePreview}</button>
+            {/if}
+          </div>
+        </div>
+
+        <div class="preview-body doc-text" bind:this={previewBodyEl}>
+          {#if !activeHit}
+            <div class="empty-state">{AR.previewEmpty}</div>
+          {:else if previewLoading}
+            <div class="empty-state">...</div>
+          {:else if previewDoc}
+            {#each previewDoc.pages as p (p.page_no)}
+              <div class="page-divider">
+                <span>{fmt(AR.pageLabel, { n: p.page_no })}</span>
+                {#if p.source === "ocr" && p.confidence !== null && p.confidence < 70}
+                  <span class="badge warn">{AR.lowConfidence}</span>
+                {/if}
+              </div>
+              <div>
+                {#each p.segments as seg}
+                  {#if seg.highlighted}
+                    <mark>{seg.text}</mark>
+                  {:else}
+                    {seg.text}
+                  {/if}
+                {/each}
+              </div>
+            {/each}
+          {/if}
+        </div>
+      </aside>
+    </div>
+
+    <footer class="bottombar">
+      <div class="progress-group">
+        {#if indexing && scanProgress}
+          <span>
+            {fmt(AR.indexing, { done: scanProgress.done, total: scanProgress.total })}
+            {#if indexPaused} ({AR.paused}){/if}
+          </span>
+          <div class="progress-track">
+            <div
+              class="progress-fill"
+              style="inline-size:{scanProgress.total > 0 ? Math.round((scanProgress.done / scanProgress.total) * 100) : 0}%;"
+            ></div>
+          </div>
+          {#if indexPaused}
+            <button
+              class="small"
+              onclick={async () => {
+                await api.resumeIndexing();
+                indexPaused = false;
+              }}
+            >
+              {AR.resume}
+            </button>
+          {:else}
+            <button
+              class="small"
+              onclick={async () => {
+                await api.pauseIndexing();
+                indexPaused = true;
+              }}
+            >
+              {AR.pause}
+            </button>
+          {/if}
+          <button class="small" onclick={() => api.cancelIndexing()}>{AR.cancel}</button>
+        {:else}
+          <span class="muted">{fmt(AR.filesCount, { n: activeFolder.file_count })}</span>
+        {/if}
+      </div>
+
+      <div class="export-actions">
+        <button
+          disabled={selectedIds.size === 0}
+          onclick={() => openExportDialog(Array.from(selectedIds))}
+        >
+          {AR.copySelected} ({selectedIds.size})
+        </button>
+        <button
+          class="primary"
+          disabled={hits.length === 0}
+          onclick={() => openExportDialog(hits.map((h) => h.file_id))}
+        >
+          {AR.copyAll}
+        </button>
+      </div>
+    </footer>
+  </div>
+{/if}
+
+{#if showFailed}
+  <FailedDialog
+    files={failedFiles}
+    onRetry={async () => {
+      if (!activeFolder) return;
+      showFailed = false;
+      await api.retryFailed(activeFolder.id);
+      indexing = true;
+    }}
+    onClose={() => (showFailed = false)}
+  />
+{/if}
+
+{#if showSettings}
+  <SettingsDialog
+    {settings}
+    {dataLocation}
+    onSave={handleSaveSettings}
+    onOpenDataLocation={() => api.openDataLocation()}
+    onClearIndex={async () => {
+      await api.clearIndex();
+      hits = [];
+      totalFiles = 0;
+      activeHit = null;
+      previewDoc = null;
+      failedFiles = [];
+      folders = await api.listFolders();
+    }}
+    onReindex={() => {
+      if (activeFolder) startIndexing(activeFolder.id);
+    }}
+    onClose={() => (showSettings = false)}
+  />
+{/if}
+
+{#if showExport}
+  <ExportDialog
+    fileCount={exportTargetIds.length}
+    destination={exportDest}
+    progress={exportProgress}
+    summary={exportSummary}
+    {exporting}
+    onChooseDestination={async () => {
+      const dest = await api.chooseExportDestination();
+      if (dest) exportDest = dest;
+    }}
+    onStartExport={handleStartExport}
+    onCancelExport={() => api.cancelExport()}
+    onOpenDestination={() => exportDest && api.openDirectory(exportDest)}
+    onClose={() => (showExport = false)}
+  />
+{/if}

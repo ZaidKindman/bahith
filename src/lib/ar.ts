@@ -1,0 +1,163 @@
+export const AR = {
+  appName: "باحث",
+  appSubtitle: "البحث في محتوى المستندات والصور بدون إنترنت",
+  chooseFolder: "اختر مجلداً",
+  dropHint: "أو اسحب المجلد إلى هنا",
+  recentFolders: "المجلدات الأخيرة",
+  noRecentFolders: "لم تختر أي مجلد بعد.",
+  filesCount: "{n} ملف",
+  lastScan: "آخر فحص: {date}",
+  neverScanned: "لم يُفحص بعد",
+  removeFolder: "إزالة",
+
+  changeFolder: "تغيير المجلد",
+  settings: "الإعدادات",
+  refresh: "تحديث",
+  searchPlaceholder: "اكتب الكلمة أو الجملة التي تبحث عنها",
+  searchButton: "بحث",
+
+  modePhrase: "العبارة كما هي",
+  modeAll: "كل الكلمات",
+  modeAny: "أي كلمة",
+
+  filterAllTypes: "كل الأنواع",
+  filterPdf: "ملفات PDF",
+  filterOffice: "مستندات أوفيس",
+  filterImages: "صور",
+  filterText: "ملفات نصية",
+
+  filterAllDates: "كل التواريخ",
+  filterWeek: "آخر 7 أيام",
+  filterMonth: "آخر 30 يوماً",
+  filterYear: "آخر سنة",
+
+  sortRelevance: "الأكثر مطابقة",
+  sortName: "الاسم",
+  sortDate: "التاريخ",
+
+  searchFilenames: "البحث في أسماء الملفات",
+  subfolderPlaceholder: "تصفية بمجلد فرعي...",
+
+  indexing: "جارٍ قراءة الملفات: {done} من {total}",
+  partialResults: "القراءة مستمرة، وقد تظهر نتائج أخرى",
+  paused: "متوقف مؤقتاً",
+  pause: "إيقاف مؤقت",
+  resume: "استئناف",
+  cancel: "إلغاء",
+
+  noResults: 'لم نعثر على "{q}". جرّب كلمة أقصر أو غيّر طريقة البحث',
+  startSearchingHint: "اكتب كلمة أو عبارة في مربع البحث أعلاه للبدء.",
+  resultsCount: "عدد الملفات: {n}",
+  pageLabel: "صفحة {n}",
+  matchesCount: "{n} تطابق",
+  lowConfidence: "قد تكون القراءة غير دقيقة",
+
+  open: "فتح",
+  reveal: "إظهار في المجلد",
+  reocrFile: "إعادة قراءة بالتعرف الضوئي",
+  showPreview: "عرض المعاينة",
+  hidePreview: "إخفاء المعاينة",
+  previewEmpty: "اختر ملفاً من النتائج لمعاينة النص المستخرج.",
+  nextMatch: "التطابق التالي",
+  prevMatch: "التطابق السابق",
+  selectAll: "تحديد الكل",
+  clearSelection: "إلغاء التحديد",
+
+  copySelected: "نسخ المحدد إلى مجلد",
+  copyAll: "نسخ كل النتائج إلى مجلد",
+
+  unreadable: "ملفات تعذرت قراءتها",
+  unreadableEmpty: "تمت قراءة جميع الملفات بنجاح.",
+  retryFailed: "إعادة المحاولة",
+  close: "إغلاق",
+
+  encrypted: "الملف محمي بكلمة مرور",
+  corrupt: "الملف تالف أو غير مدعوم",
+  tooLarge: "حجم الملف أكبر من الحد المسموح به",
+  zipBomb: "الملف المضغوط غير آمن أو يتجاوز الحد المسموح به",
+  imageTooLarge: "أبعاد الصورة أكبر من الحد المسموح به",
+  timeout: "استغرقت قراءة الملف وقتاً أطول من اللازم",
+  workerCrash: "تعذرت معالجة الملف بسبب خطأ في القارئ",
+  ioError: "تعذر فتح الملف؛ تأكد من الصلاحيات ووجود الملف",
+  folderMissing: "المجلد غير متاح. تأكد من توصيل القرص ثم أعد المحاولة",
+  genericError: "حدث خطأ غير متوقع. يرجى المحاولة مرة أخرى.",
+
+  // Settings
+  settingsTitle: "الإعدادات",
+  ocrQuality: "جودة التعرف الضوئي على النص",
+  ocrAccurate: "دقيق (مستحسن)",
+  ocrFast: "سريع",
+  ocrQualityChangedHint: "تغيير جودة التعرف الضوئي يتطلب إعادة فهرسة الملفات لتطبيقه.",
+  reindexNow: "إعادة الفهرسة الآن",
+  alwaysOcrPdf: "استخدام التعرف الضوئي دائماً لملفات PDF",
+  exactLetters: "مطابقة دقيقة للحروف (الهمزات والتاء المربوطة)",
+  excludedSubfolders: "المجلدات الفرعية المستبعدة (سطر لكل مجلد)",
+  workerCount: "عدد المعالجات المتوازية",
+  themeLabel: "المظهر",
+  themeSystem: "حسب النظام",
+  themeLight: "فاتح",
+  themeDark: "داكن",
+  dataLocation: "مكان حفظ الفهرس والبيانات",
+  openDataLocation: "فتح المجلد",
+  portableFallback: "المجلد المحمول للقراءة فقط، لذا تم حفظ البيانات في مجلد النظام.",
+  clearIndex: "حذف الفهرس المحفوظ",
+  clearIndexConfirm: "هل أنت متأكد من حذف الفهرس المحفوظ بالكامل؟ لن تتأثر ملفاتك الأصلية.",
+  confirmDelete: "نعم، احذف الفهرس",
+  save: "حفظ",
+
+  // Export
+  exportTitle: "نسخ الملفات إلى مجلد",
+  exportCountInfo: "سيتم نسخ {n} ملف بدون تعديل الملفات الأصلية أو الكتابة فوق أي ملف موجود.",
+  exportKeepStructure: "الاحتفاظ بهيكل المجلدات الفرعية",
+  exportFlat: "نسخ جميع الملفات في مجلد واحد مباشرة",
+  exportDestination: "مجلد الوجهة",
+  chooseDestination: "اختر مجلد الوجهة",
+  exportStart: "بدء النسخ",
+  exportProgress: "جارٍ النسخ: {done} من {total}",
+  exportDone: "تم نسخ الملفات: {n}",
+  exportFailedCount: "تعذر نسخ: {n}",
+  exportInsideWarn: "مجلد الوجهة يقع داخل المجلد المفهرس؛ تمت إضافته تلقائياً إلى المجلدات المستبعدة.",
+  openDestination: "فتح مجلد الوجهة",
+} as const;
+
+export function fmt(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""));
+}
+
+export function errorReason(code: string): string {
+  switch (code) {
+    case "encrypted":
+      return AR.encrypted;
+    case "too_large":
+      return AR.tooLarge;
+    case "zip_bomb":
+      return AR.zipBomb;
+    case "image_too_large":
+      return AR.imageTooLarge;
+    case "timeout":
+      return AR.timeout;
+    case "worker_crash":
+      return AR.workerCrash;
+    case "io_error":
+      return AR.ioError;
+    case "folder_missing":
+      return AR.folderMissing;
+    default:
+      return AR.corrupt;
+  }
+}
+
+export function formatDateAr(unixSecs: number | null | undefined): string {
+  if (!unixSecs) return AR.neverScanned;
+  try {
+    return new Intl.DateTimeFormat("ar", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(unixSecs * 1000));
+  } catch {
+    return new Date(unixSecs * 1000).toLocaleDateString();
+  }
+}

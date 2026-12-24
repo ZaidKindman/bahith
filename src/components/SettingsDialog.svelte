@@ -1,0 +1,149 @@
+<script lang="ts">
+  import { AR } from "../lib/ar";
+  import type { AppSettings, DataLocationInfo } from "../lib/types";
+
+  let {
+    settings,
+    dataLocation,
+    onSave,
+    onOpenDataLocation,
+    onClearIndex,
+    onReindex,
+    onClose,
+  }: {
+    settings: AppSettings;
+    dataLocation: DataLocationInfo | null;
+    onSave: (next: AppSettings) => Promise<void>;
+    onOpenDataLocation: () => void;
+    onClearIndex: () => Promise<void>;
+    onReindex: () => void;
+    onClose: () => void;
+  } = $props();
+
+  let ocrQuality = $state(settings.ocr_quality);
+  let alwaysOcrPdf = $state(settings.always_ocr_pdf);
+  let exactLetters = $state(settings.exact_letters);
+  let excludedText = $state(settings.excluded_subfolders.join("\n"));
+  let workerCount = $state(settings.worker_count);
+  let theme = $state(settings.theme);
+
+  let confirmingClear = $state(false);
+  let qualityChanged = $derived(ocrQuality !== settings.ocr_quality);
+  let saving = $state(false);
+
+  async function handleSave() {
+    saving = true;
+    try {
+      const excluded_subfolders = excludedText
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await onSave({
+        ocr_quality: ocrQuality,
+        always_ocr_pdf: alwaysOcrPdf,
+        exact_letters: exactLetters,
+        excluded_subfolders,
+        worker_count: Math.max(1, Math.min(8, Number(workerCount) || 1)),
+        theme,
+      });
+      onClose();
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+<div class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 id="settings-title">{AR.settingsTitle}</h2>
+      <button class="ghost small" onclick={onClose}>{AR.close}</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label for="ocr-quality">{AR.ocrQuality}</label>
+        <select id="ocr-quality" bind:value={ocrQuality}>
+          <option value="accurate">{AR.ocrAccurate}</option>
+          <option value="fast">{AR.ocrFast}</option>
+        </select>
+        {#if qualityChanged}
+          <div class="banner-warn" style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+            <span>{AR.ocrQualityChangedHint}</span>
+            <button class="small" onclick={async () => { await handleSave(); onReindex(); }}>
+              {AR.reindexNow}
+            </button>
+          </div>
+        {/if}
+      </div>
+
+      <label class="checkbox-label">
+        <input type="checkbox" bind:checked={alwaysOcrPdf} />
+        <span>{AR.alwaysOcrPdf}</span>
+      </label>
+
+      <label class="checkbox-label">
+        <input type="checkbox" bind:checked={exactLetters} />
+        <span>{AR.exactLetters}</span>
+      </label>
+
+      <div class="field">
+        <label for="worker-count">{AR.workerCount}</label>
+        <input id="worker-count" type="number" min="1" max="8" bind:value={workerCount} style="inline-size:6rem;" />
+      </div>
+
+      <div class="field">
+        <label for="theme-select">{AR.themeLabel}</label>
+        <select id="theme-select" bind:value={theme}>
+          <option value="system">{AR.themeSystem}</option>
+          <option value="light">{AR.themeLight}</option>
+          <option value="dark">{AR.themeDark}</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="excluded-subfolders">{AR.excludedSubfolders}</label>
+        <textarea id="excluded-subfolders" rows="3" bind:value={excludedText} dir="ltr"></textarea>
+      </div>
+
+      {#if dataLocation}
+        <div class="field">
+          <label>{AR.dataLocation}</label>
+          <div style="display:flex; gap:0.5rem; align-items:center;">
+            <input type="text" readonly value={dataLocation.data_dir} dir="ltr" style="flex:1;" />
+            <button onclick={onOpenDataLocation}>{AR.openDataLocation}</button>
+          </div>
+          {#if dataLocation.portable_fallback}
+            <div class="banner-warn">{AR.portableFallback}</div>
+          {/if}
+        </div>
+      {/if}
+
+      <div style="border-block-start:1px solid var(--border); padding-block-start:1rem;">
+        {#if !confirmingClear}
+          <button class="danger" onclick={() => (confirmingClear = true)}>{AR.clearIndex}</button>
+        {:else}
+          <div class="banner-warn" style="display:flex; flex-direction:column; gap:0.65rem;">
+            <span>{AR.clearIndexConfirm}</span>
+            <div style="display:flex; gap:0.5rem;">
+              <button
+                class="danger small"
+                onclick={async () => {
+                  await onClearIndex();
+                  confirmingClear = false;
+                  onClose();
+                }}
+              >
+                {AR.confirmDelete}
+              </button>
+              <button class="small" onclick={() => (confirmingClear = false)}>{AR.cancel}</button>
+            </div>
+          </div>
+        {/if}
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button onclick={onClose}>{AR.cancel}</button>
+      <button class="primary" disabled={saving} onclick={handleSave}>{AR.save}</button>
+    </div>
+  </div>
+</div>
