@@ -19,7 +19,7 @@
     - `clean_150dpi.png`: **97.79% char accuracy / 97.37% word accuracy** (confidence 90.0)
     - `rotated_300dpi.png` (2.5° skew): **100.00% char accuracy / 100.00% word accuracy** (confidence 90.0)
   - All 6 OCR fixtures (`invoice_scan.png`, `receipt.jpg`, `rotated_90.png`, `scanned_doc.pdf`, `circular.pdf`, `with_embedded_scan.docx`) verified passing.
-- [ ] **M4 Workers**: Subprocess `--extract-worker`, JSON-lines IPC, timeouts, pause/cancel/resume.
+- [x] **M4 Workers**: Isolated `--extract-worker` subprocesses with JSON-lines stdin/stdout, `OMP_THREAD_LIMIT=1`, single DB writer with 5-page batching & resume, 60s heartbeat timeout, crash isolation, pause/cancel/resume. Verified with real 2-worker fixture indexing, simulated crash/timeout, and pause/resume tests.
 - [ ] **M5 Search & Export**: FTS5 + LIKE search, snippets, filters, export, full CLI.
 - [ ] **M6 Tauri & UI**: Tauri 2 backend commands/events, complete Arabic RTL Svelte 5 UI.
 - [ ] **M7 Packaging & Docs**: Portable mode, Tauri bundling, CI workflow, `BUILD.md`, `README-AR.md`, `THIRD_PARTY_LICENSES.md`.

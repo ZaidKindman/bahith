@@ -279,6 +279,7 @@ dependencies = [
  "bahith-core",
  "clap",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
