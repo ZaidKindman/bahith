@@ -24,6 +24,9 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   build-windows:
     name: Build Windows x64 (.exe & portable)
@@ -96,6 +99,18 @@ jobs:
     name: Build Linux x64 (.deb, .AppImage, Arch .pkg.tar.zst)
     runs-on: ubuntu-22.04
     steps:
+      - name: Free disk space on Linux runner
+        run: |
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/share/swift
+          df -h
+
       - uses: actions/checkout@v4
 
       - name: Install Linux system libraries
@@ -136,7 +151,9 @@ jobs:
       - name: Run Rust workspace tests
         env:
           OMP_THREAD_LIMIT: "1"
-        run: cargo test --workspace
+        run: |
+          cargo test --workspace
+          rm -rf target/debug
 
       - name: Build .deb & .AppImage + CLI
         run: |
