@@ -19,5 +19,10 @@
 - PDFium (`bblanchon/pdfium-binaries` `chromium/8230`) and Tesseract models (`tessdata_best` and `tessdata_fast` tag `4.1.0`: `ara`, `eng`, `osd`) are downloaded at build time only by `scripts/fetch-resources.py` with SHA-256 verification.
 - UI fonts (`IBM Plex Sans Arabic` and `Noto Naskh Arabic` woff2) are bundled locally in `src/assets/fonts/` so zero network requests occur at runtime.
 
+### Windows MSVC Runtime (LNK2038 Fix)
+- `xberg-tesseract 1.5.5` compiles Leptonica and Tesseract statically on Windows MSVC using `/MD` (dynamic CRT). Setting `-C target-feature=+crt-static` (`/MT`) in `.cargo/config.toml` causes an MSVC linker error (`LNK2038`).
+- Instead of `+crt-static`, Windows release builds match `/MD` and bundle `vcruntime140.dll`, `vcruntime140_1.dll`, and `msvcp140.dll` app-locally alongside `bahith-app.exe` in both the NSIS installer and portable zip — preserving the zero-install requirement for end users.
+- `scripts/fetch-resources.py` stages the active platform's PDFium binary into `resources/pdfium/active/` so `tauri.conf.json` bundles it cleanly across Windows, Linux, and macOS without RFC 7396 JSON merge-patch conflicts.
+
 ### License Compliance
 - All direct dependencies use permissive licenses (MIT, Apache-2.0, BSD-2/3-Clause, CC0-1.0, Unlicense). No Kreuzberg 4.x packages and no GPL/AGPL libraries are linked into the application.

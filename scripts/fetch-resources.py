@@ -152,6 +152,14 @@ def main() -> None:
                     raise SystemExit(f"SHA-256 mismatch for {dest}: {actual_lib}")
             print(f"[verified] pdfium/{args.target}/{cfg['dest']}")
 
+    # Mirror active platform library into resources/pdfium/active/ for cross-platform Tauri bundling
+    active_dir = res / "pdfium" / "active"
+    if active_dir.exists():
+        shutil.rmtree(active_dir)
+    active_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(dest, active_dir / cfg["dest"])
+    print(f"[staged] pdfium/active/{cfg['dest']}")
+
 
 if __name__ == "__main__":
     main()

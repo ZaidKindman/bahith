@@ -1,2 +1,3 @@
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+# Note: xberg-tesseract builds Leptonica/Tesseract with MSVC /MD on Windows.
+# Using +crt-static (/MT) causes LNK2038 RuntimeLibrary mismatch; instead, Windows
+# release builds bundle vcruntime140.dll, vcruntime140_1.dll, and msvcp140.dll app-locally.

@@ -202,10 +202,16 @@ impl SpawnedWorker {
             .stderr(Stdio::null());
 
         #[cfg(target_os = "windows")]
-        if low_priority {
+        {
             use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-            cmd.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
+            let flags = if low_priority {
+                CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+            } else {
+                CREATE_NO_WINDOW
+            };
+            cmd.creation_flags(flags);
         }
 
         let mut child = cmd.spawn()?;

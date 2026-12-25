@@ -1,11 +1,6 @@
 {
   "bundle": {
     "targets": ["dmg"],
-    "resources": {
-      "../resources/tessdata/best/*": "tessdata/best/",
-      "../resources/tessdata/fast/*": "tessdata/fast/",
-      "../resources/pdfium/mac-arm64/*": "pdfium/"
-    },
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-"

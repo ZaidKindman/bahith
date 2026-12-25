@@ -36,7 +36,7 @@
     "resources": {
       "../resources/tessdata/best/*": "tessdata/best/",
       "../resources/tessdata/fast/*": "tessdata/fast/",
-      "../resources/pdfium/linux-x64/*": "pdfium/"
+      "../resources/pdfium/active/*": "pdfium/"
     },
     "windows": {
       "webviewInstallMode": {

@@ -5,6 +5,7 @@
 /spikes
 /resources/pdfium
 /resources/tessdata
+/resources/win-crt
 /bahith-data
 *.db
 *.db-wal

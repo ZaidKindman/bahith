@@ -53,6 +53,18 @@ jobs:
           npm run check
           npm run build
 
+      - name: Stage app-local MSVC runtime DLLs (no VC++ Redistributable install needed)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "resources/win-crt" | Out-Null
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+            $src = Join-Path $env:SystemRoot "System32\$dll"
+            if (Test-Path $src) {
+              Copy-Item $src "resources/win-crt/$dll" -Force
+            }
+          }
+          Get-ChildItem "resources/win-crt"
+
       - name: Build Windows NSIS offline installer (.exe)
         run: npx --yes @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.conf.json
 
@@ -66,6 +78,7 @@ jobs:
           $stage = "dist-portable"
           New-Item -ItemType Directory -Force -Path "$stage/pdfium","$stage/tessdata/best","$stage/tessdata/fast" | Out-Null
           Copy-Item "target/x86_64-pc-windows-msvc/release/bahith-app.exe" "$stage/bahith.exe"
+          Copy-Item "resources/win-crt/*" "$stage/"
           Copy-Item "resources/pdfium/win-x64/pdfium.dll" "$stage/pdfium/"
           Copy-Item "resources/tessdata/best/*" "$stage/tessdata/best/"
           Copy-Item "resources/tessdata/fast/*" "$stage/tessdata/fast/"
