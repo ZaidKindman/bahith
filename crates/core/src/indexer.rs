@@ -187,19 +187,24 @@ struct SpawnedWorker {
 }
 
 impl SpawnedWorker {
-    fn spawn(exe: &Path, low_priority: bool) -> CoreResult<Self> {
+    fn spawn(exe: &Path, low_priority: bool, log_path: Option<PathBuf>) -> CoreResult<Self> {
+        let clean_exe = crate::normalize_host_path(exe);
         let mut cmd = if low_priority && cfg!(unix) && Path::new("/usr/bin/nice").exists() {
             let mut c = Command::new("/usr/bin/nice");
-            c.args(["-n", "10"]).arg(exe);
+            c.args(["-n", "10"]).arg(&clean_exe);
             c
         } else {
-            Command::new(exe)
+            Command::new(&clean_exe)
         };
         cmd.arg("--extract-worker")
             .env("OMP_THREAD_LIMIT", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(if log_path.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
 
         #[cfg(target_os = "windows")]
         {
@@ -215,6 +220,23 @@ impl SpawnedWorker {
         }
 
         let mut child = cmd.spawn()?;
+
+        if let (Some(stderr), Some(lp)) = (child.stderr.take(), log_path) {
+            thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty()
+                        && let Ok(mut f) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&lp)
+                    {
+                        let _ = writeln!(f, "[{}] worker: {}", now_unix_secs(), trimmed);
+                    }
+                }
+            });
+        }
 
         let stdin = child
             .stdin
@@ -427,9 +449,22 @@ where
                 };
 
                 if worker.is_none() {
-                    match SpawnedWorker::spawn(&cfg.worker_exe, cfg.low_end_mode) {
+                    let log_path = cfg
+                        .scan_options
+                        .app_data_dir
+                        .as_ref()
+                        .map(|d| d.join("bahith.log"));
+                    match SpawnedWorker::spawn(&cfg.worker_exe, cfg.low_end_mode, log_path) {
                         Ok(w) => worker = Some(w),
-                        Err(_) => {
+                        Err(e) => {
+                            if let Some(ref d) = cfg.scan_options.app_data_dir
+                                && let Ok(mut f) = std::fs::OpenOptions::new()
+                                    .create(true)
+                                    .append(true)
+                                    .open(d.join("bahith.log"))
+                            {
+                                let _ = writeln!(f, "[{}] worker_spawn: {}", now_unix_secs(), e);
+                            }
                             let _ = tx.send(WorkerMsg::FileFailed {
                                 file_id: job.file_id,
                                 document_id: job.document_id,

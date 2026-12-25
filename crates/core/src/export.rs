@@ -146,16 +146,16 @@ where
             continue;
         };
 
-        let src = root.join(&rec.rel_path);
+        let src = crate::join_rel_path(&root, &rec.rel_path);
         let raw_dest = if options.keep_structure {
             if options.folder_id.is_none() {
                 let fname = root
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("folder");
-                options.destination.join(fname).join(&rec.rel_path)
+                crate::join_rel_path(&options.destination.join(fname), &rec.rel_path)
             } else {
-                options.destination.join(&rec.rel_path)
+                crate::join_rel_path(&options.destination, &rec.rel_path)
             }
         } else {
             options.destination.join(&rec.file_name)

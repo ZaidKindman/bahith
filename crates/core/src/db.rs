@@ -323,6 +323,21 @@ impl Database {
         content_hash: &str,
         pipeline_version: i64,
     ) -> CoreResult<i64> {
+        let prev: Option<(i64, i64)> = self
+            .conn
+            .query_row(
+                "SELECT id, pipeline_version FROM documents WHERE content_hash = ?1",
+                params![content_hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((prev_id, prev_ver)) = prev
+            && prev_ver != pipeline_version
+        {
+            // Pipeline upgraded: drop stale pages so extraction restarts cleanly from page 1.
+            self.conn
+                .execute("DELETE FROM pages WHERE document_id = ?1", params![prev_id])?;
+        }
         self.conn.execute(
             "INSERT INTO documents (content_hash, pipeline_version, status)
              VALUES (?1, ?2, 'pending')

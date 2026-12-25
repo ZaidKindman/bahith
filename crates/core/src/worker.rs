@@ -1,10 +1,21 @@
-use crate::error::CoreResult;
+use crate::error::{CoreError, CoreResult};
 use crate::extract::{ExtractOptions, ExtractedPage, PageSink, PageSource, extract_file};
-use crate::ocr::{OcrEngine, OcrQuality, TesseractOcrEngine};
+use crate::ocr::{OcrEngine, OcrPage, OcrQuality, TesseractOcrEngine};
 use crate::scan::error_to_code;
+use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+
+/// Fallback OCR engine passed to extractors when Tesseract initialization failed,
+/// so images and scanned PDFs fail loudly instead of silently indexing empty text.
+struct FailingOcrEngine(String);
+
+impl OcrEngine for FailingOcrEngine {
+    fn recognize(&self, _image: &DynamicImage) -> CoreResult<OcrPage> {
+        Err(CoreError::Corrupt(self.0.clone()))
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerRequest {
@@ -58,6 +69,13 @@ impl<W: Write> PageSink for StdoutSink<W> {
     }
 }
 
+struct CachedOcr {
+    quality: OcrQuality,
+    low_end_mode: bool,
+    tessdata_dir: Option<PathBuf>,
+    engine: Result<TesseractOcrEngine, String>,
+}
+
 /// Entry point for `--extract-worker` subprocesses.
 /// Reads JSON-line `WorkerRequest`s from stdin and writes JSON-line `WorkerResponse`s to stdout.
 pub fn run_worker_loop() -> CoreResult<()> {
@@ -65,7 +83,7 @@ pub fn run_worker_loop() -> CoreResult<()> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
 
-    let mut cached_ocr: Option<(OcrQuality, bool, Option<PathBuf>, TesseractOcrEngine)> = None;
+    let mut cached_ocr: Option<CachedOcr> = None;
 
     for line in stdin.lock().lines() {
         let line = match line {
@@ -92,31 +110,44 @@ pub fn run_worker_loop() -> CoreResult<()> {
 
         // Lazily initialize or reload Tesseract if quality/low_end_mode/tessdata changed
         let need_reload = match &cached_ocr {
-            Some((q, low, dir, _)) => {
-                *q != req.ocr_quality || *low != req.low_end_mode || *dir != req.tessdata_dir
+            Some(c) => {
+                c.quality != req.ocr_quality
+                    || c.low_end_mode != req.low_end_mode
+                    || c.tessdata_dir != req.tessdata_dir
             }
             None => true,
         };
         if need_reload {
-            cached_ocr = TesseractOcrEngine::new_with_options(
+            let init_res = TesseractOcrEngine::new_with_options(
                 req.ocr_quality,
                 req.tessdata_dir.as_deref(),
                 req.low_end_mode,
             )
-            .ok()
-            .map(|eng| {
-                (
-                    req.ocr_quality,
-                    req.low_end_mode,
-                    req.tessdata_dir.clone(),
-                    eng,
-                )
+            .map_err(|e| {
+                let msg = e.to_string();
+                eprintln!("ocr init error: {msg}");
+                msg
+            });
+            cached_ocr = Some(CachedOcr {
+                quality: req.ocr_quality,
+                low_end_mode: req.low_end_mode,
+                tessdata_dir: req.tessdata_dir.clone(),
+                engine: init_res,
             });
         }
 
-        let ocr_ref: Option<&dyn OcrEngine> = cached_ocr
-            .as_ref()
-            .map(|(_, _, _, eng)| eng as &dyn OcrEngine);
+        let failing_fallback: Option<FailingOcrEngine> = match &cached_ocr {
+            Some(CachedOcr {
+                engine: Err(msg), ..
+            }) => Some(FailingOcrEngine(msg.clone())),
+            _ => None,
+        };
+        let ocr_ref: Option<&dyn OcrEngine> = match &cached_ocr {
+            Some(CachedOcr {
+                engine: Ok(eng), ..
+            }) => Some(eng as &dyn OcrEngine),
+            _ => failing_fallback.as_ref().map(|f| f as &dyn OcrEngine),
+        };
 
         let opts = ExtractOptions {
             ocr_quality: req.ocr_quality,
@@ -132,7 +163,8 @@ pub fn run_worker_loop() -> CoreResult<()> {
             max_page: req.start_page - 1,
         };
 
-        match extract_file(&req.path, &opts, ocr_ref, &mut sink) {
+        let clean_path = crate::normalize_host_path(&req.path);
+        match extract_file(&clean_path, &opts, ocr_ref, &mut sink) {
             Ok(()) => {
                 let done = WorkerResponse::Done {
                     total_pages: sink.max_page.max(0),
@@ -142,6 +174,7 @@ pub fn run_worker_loop() -> CoreResult<()> {
                 out.flush()?;
             }
             Err(e) => {
+                eprintln!("extract failed ({}): {e}", error_to_code(&e));
                 let err = WorkerResponse::Error {
                     code: error_to_code(&e).to_string(),
                 };

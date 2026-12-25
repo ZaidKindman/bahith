@@ -4,7 +4,6 @@ use bahith_core::db::{
     CompactStats, Database, DuplicateGroup, FailedFileRecord, FolderRecord, IndexTransferStats,
     NewPage,
 };
-use bahith_core::error::CoreError;
 use bahith_core::export::{
     ExportOptions, ExportSummary, export_files as core_export_files,
     export_results_csv as core_export_csv,
@@ -20,6 +19,7 @@ use bahith_core::search::{
     QueryMode, SearchQuery, SearchResponse, SnippetSegment, SortBy, highlight_full_text,
     search_folder,
 };
+use bahith_core::{join_rel_path, normalize_host_path};
 use base64::Engine as _;
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use portable::{
@@ -157,14 +157,20 @@ impl AppState {
         let data_dir = PathBuf::from(&self.data_location.data_dir);
         let pdfium_dir = self.pdfium_dir();
         let tessdata_dir = self.tessdata_dir();
-        let worker_exe = std::env::current_exe().map_err(|_| "io_error".to_string())?;
+        let worker_exe =
+            normalize_host_path(&std::env::current_exe().map_err(|_| "io_error".to_string())?);
         let indexing_active = Arc::clone(&self.indexing_active);
         indexing_active.store(true, Ordering::SeqCst);
 
         std::thread::spawn(move || {
+            let log_path = data_dir.join("bahith.log");
             let mut db = match Database::open(&db_path) {
                 Ok(d) => d,
-                Err(_) => {
+                Err(e) => {
+                    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log_path)
+                    {
+                        let _ = writeln!(f, "[{}] index_db_open: {}", now_unix_secs(), e);
+                    }
                     indexing_active.store(false, Ordering::SeqCst);
                     return;
                 }
@@ -242,7 +248,10 @@ impl AppState {
                     }
                 });
 
-            if let Err(CoreError::FolderMissing(_)) = res {
+            if let Err(e) = res {
+                if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log_path) {
+                    let _ = writeln!(f, "[{}] index_folder: {}", now_unix_secs(), e);
+                }
                 let _ = app.emit(
                     "index_done",
                     IndexDonePayload {
@@ -432,7 +441,7 @@ fn resolve_file_abs_path(db: &Database, file_id: i64) -> Result<(PathBuf, i64), 
         .map_err(|_| "io_error".to_string())?
         .ok_or_else(|| "folder_missing".to_string())?;
     let root = resolve_saved_folder_path(&folder.path, folder.path_rel_app.as_deref());
-    Ok((root.join(&file.rel_path), file.folder_id))
+    Ok((join_rel_path(&root, &file.rel_path), file.folder_id))
 }
 
 #[tauri::command]
@@ -460,7 +469,8 @@ fn add_folder_inner(state: &AppState, path: &Path) -> Result<FolderRecord, Strin
     if !path.exists() || !path.is_dir() {
         return Err("folder_missing".to_string());
     }
-    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canon =
+        normalize_host_path(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
     let rel_app = compute_path_rel_app(&canon);
     let db = state.open_db()?;
     let id = db
@@ -512,7 +522,7 @@ async fn relocate_folder(
     if !path_buf.exists() || !path_buf.is_dir() {
         return Err("folder_missing".to_string());
     }
-    let canon = std::fs::canonicalize(&path_buf).unwrap_or(path_buf);
+    let canon = normalize_host_path(&std::fs::canonicalize(&path_buf).unwrap_or(path_buf));
     let rel_app = compute_path_rel_app(&canon);
     let mut db = state.open_db()?;
     let rec = db
@@ -1073,7 +1083,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
-            let resource_dir = app.path().resource_dir().ok();
+            let resource_dir = app
+                .path()
+                .resource_dir()
+                .ok()
+                .map(|p| normalize_host_path(&p));
             let _ = Database::open(&db_path);
             app.manage(AppState {
                 db_path,

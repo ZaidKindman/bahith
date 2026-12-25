@@ -48,7 +48,8 @@ impl TesseractOcrEngine {
         } else {
             quality
         };
-        let dir = locate_tessdata_dir(effective_quality, explicit_dir)?;
+        let raw_dir = locate_tessdata_dir(effective_quality, explicit_dir)?;
+        let dir = prepare_tesseract_datapath(&raw_dir, effective_quality);
         let api = TesseractAPI::new()
             .map_err(|e| CoreError::Corrupt(format!("tesseract new failed: {e}")))?;
         api.init(&dir, "ara+eng").map_err(|e| {
@@ -291,14 +292,125 @@ pub fn locate_tessdata_dir(
     }
 
     for dir in candidates {
-        if dir.join("ara.traineddata").exists() && dir.join("eng.traineddata").exists() {
-            return Ok(dir);
+        let clean = crate::normalize_host_path(&dir);
+        if clean.join("ara.traineddata").exists() && clean.join("eng.traineddata").exists() {
+            return Ok(clean);
         }
     }
 
     Err(CoreError::Corrupt(format!(
         "bundled tessdata ({sub}) not found"
     )))
+}
+
+/// Ensure the tessdata path passed to C++ `TessBaseAPIInit3` is compatible with Windows
+/// `fopen()` (no `\\?\` verbatim prefix, and pure-ASCII even when the user's Windows
+/// profile folder contains Arabic or other Unicode characters).
+fn prepare_tesseract_datapath(dir: &Path, quality: OcrQuality) -> PathBuf {
+    let clean = crate::normalize_host_path(dir);
+
+    #[cfg(target_os = "windows")]
+    {
+        let s = clean.to_string_lossy();
+        if s.is_ascii() {
+            return PathBuf::from(s.replace('\\', "/"));
+        }
+
+        // 1. Try Windows 8.3 short path (pure ASCII when enabled on the NTFS volume)
+        if let Some(short) = windows_short_path(&clean) {
+            let short_s = short.to_string_lossy();
+            if short_s.is_ascii() {
+                return PathBuf::from(short_s.replace('\\', "/"));
+            }
+        }
+
+        // 2. Fallback: mirror the 3 traineddata files to a pure-ASCII local cache directory
+        let sub = match quality {
+            OcrQuality::Fast => "fast",
+            OcrQuality::Accurate => "best",
+        };
+        let ascii_bases: Vec<PathBuf> = [
+            std::env::var_os("ProgramData")
+                .map(PathBuf::from)
+                .map(|p| p.join("Bahith").join("tessdata").join(sub)),
+            std::env::var_os("PUBLIC")
+                .map(PathBuf::from)
+                .map(|p| p.join("Bahith").join("tessdata").join(sub)),
+            Some(std::env::temp_dir().join("bahith-tessdata").join(sub)),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|p| p.to_string_lossy().is_ascii())
+        .collect();
+
+        for target in ascii_bases {
+            if mirror_tessdata_files(&clean, &target) {
+                return PathBuf::from(target.to_string_lossy().replace('\\', "/"));
+            }
+        }
+
+        return PathBuf::from(s.replace('\\', "/"));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = quality;
+        clean
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_short_path(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetShortPathNameW(
+            lpsz_short_path: *const u16,
+            lpsz_long_path: *mut u16,
+            cch_buffer: u32,
+        ) -> u32;
+    }
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    if written == 0 || written >= needed {
+        return None;
+    }
+    buf.truncate(written as usize);
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&buf)))
+}
+
+#[cfg(target_os = "windows")]
+fn mirror_tessdata_files(src: &Path, dst: &Path) -> bool {
+    if std::fs::create_dir_all(dst).is_err() {
+        return false;
+    }
+    for name in ["ara.traineddata", "eng.traineddata", "osd.traineddata"] {
+        let s = src.join(name);
+        if !s.exists() {
+            if name == "osd.traineddata" {
+                continue;
+            }
+            return false;
+        }
+        let d = dst.join(name);
+        let need_copy = match (std::fs::metadata(&s), std::fs::metadata(&d)) {
+            (Ok(sm), Ok(dm)) => sm.len() != dm.len(),
+            _ => true,
+        };
+        if need_copy && std::fs::copy(&s, &d).is_err() {
+            return false;
+        }
+    }
+    dst.join("ara.traineddata").exists() && dst.join("eng.traineddata").exists()
 }
 
 #[cfg(test)]

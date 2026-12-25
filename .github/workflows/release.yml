@@ -87,6 +87,74 @@ jobs:
           Copy-Item "resources/tessdata/fast/*" "$stage/tessdata/fast/"
           Copy-Item "README-AR.md","THIRD_PARTY_LICENSES.md" "$stage/"
           New-Item -ItemType File -Force -Path "$stage/portable.flag" | Out-Null
+
+          Write-Host "Running Windows worker smoke test on built bahith.exe (--extract-worker)..."
+          $stageFull = (Resolve-Path $stage).Path
+          $pdfiumVerbatim = "\\?\$stageFull\pdfium"
+          $tessVerbatim = "\\?\$stageFull\tessdata"
+          $fixtures = @(
+            (Resolve-Path "tests/fixtures/circular.pdf").Path,
+            (Resolve-Path "tests/fixtures/scanned_doc.pdf").Path,
+            (Resolve-Path "tests/fixtures/invoice_scan.png").Path,
+            (Resolve-Path "tests/fixtures/contract.docx").Path
+          )
+
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = Join-Path $stageFull "bahith.exe"
+          $psi.Arguments = "--extract-worker"
+          $psi.UseShellExecute = $false
+          $psi.CreateNoWindow = $true
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+          $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+          $psi.EnvironmentVariables["OMP_THREAD_LIMIT"] = "1"
+
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $errTask = $proc.StandardError.ReadToEndAsync()
+          $inUtf8 = New-Object System.IO.StreamWriter($proc.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding($false)))
+          foreach ($f in $fixtures) {
+            $req = @{
+              path = "\\?\$f"
+              start_page = 1
+              ocr_quality = "accurate"
+              always_ocr_pdf = $false
+              low_end_mode = $false
+              pdfium_dir = $pdfiumVerbatim
+              tessdata_dir = $tessVerbatim
+            } | ConvertTo-Json -Compress
+            $inUtf8.WriteLine($req)
+          }
+          $inUtf8.Flush()
+          $inUtf8.Close()
+
+          $outLines = @()
+          while (-not $proc.StandardOutput.EndOfStream) {
+            $line = $proc.StandardOutput.ReadLine()
+            if ($line) { $outLines += $line }
+          }
+          $proc.WaitForExit(120000) | Out-Null
+          $errText = $errTask.GetAwaiter().GetResult()
+          if ($errText) { Write-Host "Worker stderr:`n$errText" }
+
+          $pages = 0
+          $dones = 0
+          $errors = 0
+          foreach ($l in $outLines) {
+            $obj = $l | ConvertFrom-Json
+            if ($obj.type -eq "page" -and $obj.text.Trim().Length -gt 5) { $pages++ }
+            elseif ($obj.type -eq "done") { $dones++ }
+            elseif ($obj.type -eq "error") {
+              $errors++
+              Write-Host "Worker error response: $l"
+            }
+          }
+          Write-Host "Windows worker smoke summary: pages=$pages dones=$dones errors=$errors"
+          if ($errors -gt 0 -or $dones -ne $fixtures.Count -or $pages -lt $fixtures.Count) {
+            throw "Windows worker smoke test failed! pages=$pages dones=$dones errors=$errors"
+          }
+
           Compress-Archive -Path "$stage/*" -DestinationPath "release-assets/Bahith-windows-x64-portable.zip" -Force
 
       - name: Upload Windows artifacts

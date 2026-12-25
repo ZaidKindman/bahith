@@ -167,14 +167,14 @@ pub fn compute_path_rel_app(folder: &Path) -> Option<String> {
 /// Resolve a saved folder path: prefer stored absolute `path` if it exists; otherwise try
 /// `path_rel_app` resolved against the current `app_anchor_dir()`.
 pub fn resolve_saved_folder_path(path: &str, path_rel_app: Option<&str>) -> PathBuf {
-    let p = PathBuf::from(path);
+    let p = bahith_core::normalize_host_path(Path::new(path));
     if p.exists() {
         return p;
     }
     if let Some(rel) = path_rel_app
         && let Some(anchor) = app_anchor_dir()
     {
-        let cand = anchor.join(rel);
+        let cand = bahith_core::normalize_host_path(&anchor.join(rel));
         if cand.exists() {
             return cand;
         }

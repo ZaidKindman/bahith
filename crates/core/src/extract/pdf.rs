@@ -276,9 +276,12 @@ pub fn load_pdfium(explicit_dir: Option<&Path>) -> CoreResult<Pdfium> {
     };
     #[cfg(target_os = "linux")]
     candidates.push(PathBuf::from("/usr/lib/Bahith/pdfium"));
+    candidates.push(PathBuf::from("resources/pdfium/active"));
     candidates.push(PathBuf::from("resources/pdfium").join(target_sub));
+    candidates.push(PathBuf::from("../../resources/pdfium/active"));
     candidates.push(PathBuf::from("../../resources/pdfium").join(target_sub));
     if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
+        candidates.push(PathBuf::from(&manifest).join("../../resources/pdfium/active"));
         candidates.push(
             PathBuf::from(manifest)
                 .join("../../resources/pdfium")
@@ -286,19 +289,32 @@ pub fn load_pdfium(explicit_dir: Option<&Path>) -> CoreResult<Pdfium> {
         );
     }
 
+    let mut load_errors: Vec<String> = Vec::new();
     for dir in &candidates {
-        let lib_path = Pdfium::pdfium_platform_library_name_at_path(dir);
-        let resolved = std::fs::canonicalize(&lib_path).unwrap_or(lib_path);
-        if resolved.exists()
-            && let Ok(bindings) = Pdfium::bind_to_library(&resolved)
-        {
-            return Ok(Pdfium::new(bindings));
+        let clean_dir = crate::normalize_host_path(dir);
+        let lib_path = Pdfium::pdfium_platform_library_name_at_path(&clean_dir);
+        let resolved =
+            crate::normalize_host_path(&std::fs::canonicalize(&lib_path).unwrap_or(lib_path));
+        if resolved.exists() {
+            match Pdfium::bind_to_library(&resolved) {
+                Ok(bindings) => return Ok(Pdfium::new(bindings)),
+                Err(e) => {
+                    load_errors.push(format!("{}: {e}", resolved.display()));
+                }
+            }
         }
     }
 
-    Err(CoreError::Corrupt(
-        "bundled pdfium library not found".to_string(),
-    ))
+    if load_errors.is_empty() {
+        Err(CoreError::Corrupt(
+            "bundled pdfium library not found".to_string(),
+        ))
+    } else {
+        Err(CoreError::Corrupt(format!(
+            "bundled pdfium library failed to load: {}",
+            load_errors.join("; ")
+        )))
+    }
 }
 
 #[cfg(test)]
