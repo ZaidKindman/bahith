@@ -278,6 +278,8 @@ pub fn locate_tessdata_dir(
             candidates.push(exe_dir.join("../Resources/tessdata").join(sub));
         }
     }
+    #[cfg(target_os = "linux")]
+    candidates.push(PathBuf::from("/usr/lib/Bahith/tessdata").join(sub));
     candidates.push(PathBuf::from("resources/tessdata").join(sub));
     candidates.push(PathBuf::from("../../resources/tessdata").join(sub));
     if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {

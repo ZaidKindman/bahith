@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>باحث (Bahith) — البحث في محتوى المستندات والصور بدون إنترنت</title>
+    <meta
+      name="description"
+      content="تطبيق مكتبي مجاني ومفتوح المصدر للبحث داخل محتوى المستندات والصور بالعربية والإنجليزية مع تعرف ضوئي مدمج (OCR) ويعمل بالكامل بدون إنترنت."
+    />
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#top" class="brand">
+          <img src="./icon.png" alt="شعار باحث" width="38" height="38" />
+          <div>
+            <strong>باحث</strong>
+            <span class="brand-sub">Bahith</span>
+          </div>
+        </a>
+        <nav class="nav">
+          <a href="#download">التحميل</a>
+          <a href="#features">المميزات</a>
+          <a href="#guide">طريقة الاستخدام</a>
+          <a id="nav-github" href="https://github.com" target="_blank" rel="noopener">GitHub</a>
+          <button id="theme-toggle" class="btn small" type="button" aria-label="تبديل المظهر">
+            الوضع الداكن
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="container hero-inner">
+          <div class="pill" id="release-badge">إصدار مفتوح المصدر · يعمل 100% بدون إنترنت</div>
+          <h1>
+            ابحث داخل <mark>محتوى مستنداتك وصورك</mark> بالعربية والإنجليزية فوراً
+          </h1>
+          <p class="hero-desc">
+            اختر مجلداً واكتب أي كلمة أو جملة ليعثر لك <strong>باحث</strong> على كل ملف يحتويها — بما في ذلك ملفات
+            <bdi>PDF</bdi> الممسوحة ضوئياً، صور المستندات، وملفات أوفيس القديمة والحديثة — بدون اتصال بالإنترنت، وبدون تثبيت
+            أي برامج إضافية، ودون المساس بملفاتك الأصلية أبداً.
+          </p>
+          <div class="hero-actions">
+            <a id="primary-dl" href="#download" class="btn primary large">تحميل أحدث إصدار</a>
+            <a href="#download" class="btn large">كل الأنظمة والنسخ</a>
+            <a id="hero-releases" href="https://github.com" target="_blank" rel="noopener" class="btn ghost large">
+              صفحة الإصدارات (Releases)
+            </a>
+          </div>
+          <div class="formats-strip" aria-label="الصيغ المدعومة">
+            <span><bdi>PDF</bdi></span>
+            <span><bdi>DOC / DOCX</bdi></span>
+            <span><bdi>ODT / RTF</bdi></span>
+            <span><bdi>XLS / XLSX / ODS</bdi></span>
+            <span><bdi>PPTX / ODP</bdi></span>
+            <span><bdi>TXT / MD / CSV</bdi></span>
+            <span><bdi>PNG / JPG / TIFF / WEBP</bdi></span>
+          </div>
+        </div>
+      </section>
+
+      <section id="download" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>تحميل باحث</h2>
+            <p class="muted" id="release-meta">
+              يتم تحديث هذه الحزم تلقائياً مع كل تحديث للبرنامج. جميع النسخ تشمل محرك التعرف الضوئي العربي والإنجليزي و<bdi>PDFium</bdi> مدمجين بالكامل.
+            </p>
+          </div>
+
+          <div class="download-grid">
+            <article class="dl-card">
+              <div class="dl-head">
+                <div>
+                  <h3>ويندوز <bdi>(Windows 10 / 11)</bdi></h3>
+                  <span class="badge">مثبّت رسمي <bdi>.exe</bdi></span>
+                </div>
+                <span class="size-tag" data-size="Bahith-windows-x64-setup.exe"></span>
+              </div>
+              <p class="muted">
+                مثبّت يعمل بالكامل بدون إنترنت (يشمل <bdi>WebView2</bdi> ولا يحتاج حزم إضافية).
+              </p>
+              <div class="dl-actions">
+                <a class="btn primary full" data-asset="Bahith-windows-x64-setup.exe" href="#download">
+                  تحميل للويندوز (<bdi>.exe</bdi>)
+                </a>
+                <a class="btn small full" data-asset="Bahith-windows-x64-portable.zip" href="#download">
+                  أو تحميل النسخة المحمولة (<bdi>.zip</bdi>)
+                </a>
+              </div>
+            </article>
+
+            <article class="dl-card">
+              <div class="dl-head">
+                <div>
+                  <h3>لينكس — ديبيان وأوبونتو</h3>
+                  <span class="badge">حزمة <bdi>.deb (amd64)</bdi></span>
+                </div>
+                <span class="size-tag" data-size="Bahith-linux-amd64.deb"></span>
+              </div>
+              <p class="muted">
+                مناسبة لتوزيعات <bdi>Debian / Ubuntu / Linux Mint / Pop!_OS</bdi>.
+              </p>
+              <div class="cmd-box">
+                <code dir="ltr">sudo apt install ./Bahith-linux-amd64.deb</code>
+                <button class="copy-btn" type="button" data-copy="sudo apt install ./Bahith-linux-amd64.deb">نسخ</button>
+              </div>
+              <div class="dl-actions">
+                <a class="btn primary full" data-asset="Bahith-linux-amd64.deb" href="#download">
+                  تحميل نسخة Debian (<bdi>.deb</bdi>)
+                </a>
+              </div>
+            </article>
+
+            <article class="dl-card">
+              <div class="dl-head">
+                <div>
+                  <h3>لينكس — نسخة عامة</h3>
+                  <span class="badge">ملف <bdi>.AppImage (x86_64)</bdi></span>
+                </div>
+                <span class="size-tag" data-size="Bahith-linux-x86_64.AppImage"></span>
+              </div>
+              <p class="muted">
+                تعمل مباشرة على معظم توزيعات لينكس دون تثبيت.
+              </p>
+              <div class="cmd-box">
+                <code dir="ltr">chmod +x Bahith-linux-x86_64.AppImage && ./Bahith-linux-x86_64.AppImage</code>
+                <button
+                  class="copy-btn"
+                  type="button"
+                  data-copy="chmod +x Bahith-linux-x86_64.AppImage && ./Bahith-linux-x86_64.AppImage"
+                >
+                  نسخ
+                </button>
+              </div>
+              <div class="dl-actions">
+                <a class="btn primary full" data-asset="Bahith-linux-x86_64.AppImage" href="#download">
+                  تحميل <bdi>.AppImage</bdi>
+                </a>
+              </div>
+            </article>
+
+            <article class="dl-card">
+              <div class="dl-head">
+                <div>
+                  <h3>آرتش لينكس <bdi>(Arch Linux)</bdi></h3>
+                  <span class="badge">حزمة <bdi>.pkg.tar.zst</bdi></span>
+                </div>
+                <span class="size-tag" data-size="Bahith-arch-x86_64.pkg.tar.zst"></span>
+              </div>
+              <p class="muted">
+                حزمة <bdi>pacman</bdi> جاهزة للتثبيت المباشر على <bdi>Arch / Omarchy / EndeavourOS / Manjaro</bdi>.
+              </p>
+              <div class="cmd-box">
+                <code dir="ltr">sudo pacman -U Bahith-arch-x86_64.pkg.tar.zst</code>
+                <button class="copy-btn" type="button" data-copy="sudo pacman -U Bahith-arch-x86_64.pkg.tar.zst">
+                  نسخ
+                </button>
+              </div>
+              <div class="dl-actions">
+                <a class="btn primary full" data-asset="Bahith-arch-x86_64.pkg.tar.zst" href="#download">
+                  تحميل نسخة Arch (<bdi>.pkg.tar.zst</bdi>)
+                </a>
+              </div>
+            </article>
+          </div>
+
+          <div class="checksum-bar">
+            <span>للتحقق من سلامة الملفات المحمّلة:</span>
+            <a data-asset="SHA256SUMS.txt" href="#download"><bdi>SHA256SUMS.txt</bdi></a>
+            <span>·</span>
+            <a id="all-releases-link" href="https://github.com" target="_blank" rel="noopener">
+              عرض كل الإصدارات على GitHub
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section surface-band">
+        <div class="container">
+          <div class="section-head">
+            <h2>لماذا باحث؟</h2>
+            <p class="muted">مُصمَّم خصيصاً للمستندات العربية والمكاتب التي تحتاج خصوصية كاملة وسرعة في الوصول للمعلومة.</p>
+          </div>
+
+          <div class="features-grid">
+            <div class="feature-card">
+              <h3>يعمل 100% بدون إنترنت</h3>
+              <p class="muted">لا اتصالات خارجية، لا تتبع، ولا حاجة لتثبيت Tesseract أو Office أو أي حزم لغات.</p>
+            </div>
+            <div class="feature-card">
+              <h3>تعرف ضوئي (OCR) عربي وإنجليزي مدمج</h3>
+              <p class="muted">يقرأ الصور الممسوحة ضوئياً، صفحات PDF المصورة، والصور المضمنة داخل ملفات Word تلقائياً.</p>
+            </div>
+            <div class="feature-card">
+              <h3>بحث عربي ذكي ودقيق</h3>
+              <p class="muted">يتجاوز اختلاف الهمزات والتشكيل والأرقام العربية/الهندية، ويدعم البحث بالجزء من الكلمة واستثناء كلمات بعلامة <bdi>-</bdi>.</p>
+            </div>
+            <div class="feature-card">
+              <h3>معاينة النص والصورة الأصلية</h3>
+              <p class="muted">اعرض النص المستخرج مع تمييز التطابقات، أو اعرض صورة صفحة PDF/الصورة الأصلية بجانب النص مباشرة.</p>
+            </div>
+            <div class="feature-card">
+              <h3>بلا إعادة OCR عند نقل المجلدات</h3>
+              <p class="muted">يعتمد على بصمة محتوى الملف (<bdi>BLAKE3</bdi>) ويدعم تصدير/استيراد الفهرس (<bdi>.bahithidx</bdi>) والوضع المحمول.</p>
+            </div>
+            <div class="feature-card">
+              <h3>وضع خاص للأجهزة الضعيفة</h3>
+              <p class="muted">خيار اختياري من الإعدادات لتقليل استهلاك الذاكرة والمعالج، مع عرض الملف الجاري قراءته وخيار تخطيه فوراً.</p>
+            </div>
+            <div class="feature-card">
+              <h3>أدوات أرشفة مكتبية متكاملة</h3>
+              <p class="muted">البحث في كل المجلدات معاً، كشف الملفات المكررة، تصدير النتائج كجدول CSV لـ Excel، ونسخ الملفات بأمان دون استبدال.</p>
+            </div>
+            <div class="feature-card">
+              <h3>أمان تام لملفاتك الأصلية</h3>
+              <p class="muted">يفتح ملفاتك للقراءة فقط ولا يقوم أبداً بتعديلها أو نقلها أو حذفها. ملف تالف واحد لا يوقف الفهرسة.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="guide" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>البدء في 3 خطوات</h2>
+          </div>
+          <ol class="steps-grid">
+            <li>
+              <strong>1. اختر مجلداً</strong>
+              <p class="muted">افتح التطبيق واختر مجلد مستنداتك (أو اسحبه مباشرة إلى النافذة).</p>
+            </li>
+            <li>
+              <strong>2. ابحث أثناء القراءة</strong>
+              <p class="muted">يقرأ التطبيق الملفات في الخلفية مع إمكانية البحث فوراً أو إيقاف الفهرسة أو تخطي أي ملف بطيء.</p>
+            </li>
+            <li>
+              <strong>3. عاين وانسخ بأمان</strong>
+              <p class="muted">تصفح المقتطفات المميّزة والصفحة الأصلية، وانسخ النتائج إلى مجلد أو صدّرها كجدول Excel/CSV.</p>
+            </li>
+          </ol>
+
+          <div class="notice-box">
+            <strong>تنبيه أمني:</strong> يحفظ التطبيق قاعدة بيانات محلية (<bdi>bahith.db</bdi>) تحتوي على النصوص المستخرجة لتجنّب إعادة القراءة الضوئية. احمِ مجلد البيانات بنفس مستوى حماية مستنداتك، ويمكنك حذف الفهرس في أي وقت من الإعدادات.
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span><strong>باحث (Bahith)</strong> — رخصة MIT مفتوحة المصدر</span>
+        <div class="footer-links">
+          <a id="footer-github" href="https://github.com" target="_blank" rel="noopener">المستودع على GitHub</a>
+          <a id="footer-releases" href="https://github.com" target="_blank" rel="noopener">الإصدارات</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./config.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

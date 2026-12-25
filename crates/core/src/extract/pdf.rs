@@ -274,6 +274,8 @@ pub fn load_pdfium(explicit_dir: Option<&Path>) -> CoreResult<Pdfium> {
     } else {
         "linux-x64"
     };
+    #[cfg(target_os = "linux")]
+    candidates.push(PathBuf::from("/usr/lib/Bahith/pdfium"));
     candidates.push(PathBuf::from("resources/pdfium").join(target_sub));
     candidates.push(PathBuf::from("../../resources/pdfium").join(target_sub));
     if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
