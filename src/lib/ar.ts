@@ -46,6 +46,8 @@ export const AR = {
   subfolderPlaceholder: "تصفية بمجلد فرعي...",
 
   indexing: "جارٍ قراءة الملفات: {done} من {total}",
+  readingNow: "يُقرأ الآن:",
+  skipCurrent: "تخطي الملف الحالي",
   partialResults: "القراءة مستمرة، وقد تظهر نتائج أخرى",
   paused: "متوقف مؤقتاً",
   pause: "إيقاف مؤقت",
@@ -85,6 +87,7 @@ export const AR = {
   imageTooLarge: "أبعاد الصورة أكبر من الحد المسموح به",
   timeout: "استغرقت قراءة الملف وقتاً أطول من اللازم",
   workerCrash: "تعذرت معالجة الملف بسبب خطأ في القارئ",
+  skipped: "تم تخطي الملف بناءً على طلب المستخدم",
   ioError: "تعذر فتح الملف؛ تأكد من الصلاحيات ووجود الملف",
   folderMissing: "المجلد غير متاح. تأكد من توصيل القرص ثم أعد المحاولة",
   genericError: "حدث خطأ غير متوقع. يرجى المحاولة مرة أخرى.",
@@ -148,6 +151,8 @@ export function errorReason(code: string): string {
       return AR.timeout;
     case "worker_crash":
       return AR.workerCrash;
+    case "skipped":
+      return AR.skipped;
     case "io_error":
       return AR.ioError;
     case "folder_missing":

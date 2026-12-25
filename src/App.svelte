@@ -710,6 +710,23 @@
               style="inline-size:{scanProgress.total > 0 ? Math.round((scanProgress.done / scanProgress.total) * 100) : 0}%;"
             ></div>
           </div>
+          {#if scanProgress.current_file}
+            <span
+              class="muted"
+              title={scanProgress.current_file}
+              style="display:inline-flex; align-items:center; gap:0.3rem; max-inline-size:26rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
+            >
+              <span>{AR.readingNow}</span>
+              <bdi style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{scanProgress.current_file}</bdi>
+            </span>
+          {/if}
+          <button
+            class="small"
+            disabled={indexPaused || !scanProgress.current_file}
+            onclick={() => api.skipCurrentFile(scanProgress?.current_file || null)}
+          >
+            {AR.skipCurrent}
+          </button>
           {#if indexPaused}
             <button
               class="small"

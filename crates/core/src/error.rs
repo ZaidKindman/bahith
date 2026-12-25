@@ -48,6 +48,7 @@ pub mod error_codes {
     pub const IMAGE_TOO_LARGE: &str = "image_too_large";
     pub const TIMEOUT: &str = "timeout";
     pub const WORKER_CRASH: &str = "worker_crash";
+    pub const SKIPPED: &str = "skipped";
     pub const UNSUPPORTED: &str = "unsupported";
     pub const IO_ERROR: &str = "io_error";
 }

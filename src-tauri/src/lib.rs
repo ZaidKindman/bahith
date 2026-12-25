@@ -474,6 +474,20 @@ async fn cancel_indexing(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn skip_current_file(
+    rel_path: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if let Ok(guard) = state.index_control.lock()
+        && let Some(ctrl) = guard.as_ref()
+    {
+        let target = rel_path.filter(|s| !s.trim().is_empty());
+        ctrl.request_skip(target);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn search(req: SearchReq, state: State<'_, AppState>) -> Result<SearchResponse, String> {
     let db_path = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -797,6 +811,7 @@ pub fn run() {
             pause_indexing,
             resume_indexing,
             cancel_indexing,
+            skip_current_file,
             search,
             get_document_text,
             open_file,

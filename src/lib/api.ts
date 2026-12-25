@@ -29,6 +29,7 @@ export const api = {
   pauseIndexing: () => invoke<void>("pause_indexing"),
   resumeIndexing: () => invoke<void>("resume_indexing"),
   cancelIndexing: () => invoke<void>("cancel_indexing"),
+  skipCurrentFile: (relPath: string | null) => invoke<void>("skip_current_file", { relPath }),
 
   search: (params: {
     folderId: number;

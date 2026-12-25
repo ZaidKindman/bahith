@@ -61,11 +61,13 @@ pub enum IndexEvent {
     },
 }
 
-/// Shared pause/cancel handle for background indexing.
+/// Shared pause/cancel/skip handle for background indexing.
 #[derive(Debug, Default)]
 pub struct IndexControl {
     paused: AtomicBool,
     cancelled: AtomicBool,
+    has_skip: AtomicBool,
+    skip_target: Mutex<Option<Option<String>>>,
     condvar: Condvar,
     lock: Mutex<()>,
 }
@@ -90,6 +92,34 @@ impl IndexControl {
         self.paused.store(false, Ordering::SeqCst);
         let _g = self.lock.lock();
         self.condvar.notify_all();
+    }
+
+    /// Request skipping the currently active file (or a specific `rel_path` if provided).
+    pub fn request_skip(&self, rel_path: Option<String>) {
+        if let Ok(mut guard) = self.skip_target.lock() {
+            *guard = Some(rel_path);
+            self.has_skip.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Consume a pending skip request if it targets `rel_path` (or targets any active file).
+    pub fn take_skip_for(&self, rel_path: &str) -> bool {
+        if !self.has_skip.load(Ordering::SeqCst) {
+            return false;
+        }
+        if let Ok(mut guard) = self.skip_target.lock() {
+            let matches = match guard.as_ref() {
+                Some(Some(target)) => target == rel_path,
+                Some(None) => true,
+                None => false,
+            };
+            if matches {
+                *guard = None;
+                self.has_skip.store(false, Ordering::SeqCst);
+                return true;
+            }
+        }
+        false
     }
 
     pub fn is_paused(&self) -> bool {
@@ -125,6 +155,10 @@ struct ExtractJob {
 }
 
 enum WorkerMsg {
+    FileStarted {
+        file_id: i64,
+        rel_path: String,
+    },
     Page {
         document_id: i64,
         page_no: i64,
@@ -411,6 +445,11 @@ where
                     tessdata_dir: cfg.tessdata_dir.clone(),
                 };
 
+                let _ = tx.send(WorkerMsg::FileStarted {
+                    file_id: job.file_id,
+                    rel_path: job.rel_path.clone(),
+                });
+
                 let w = worker.as_mut().unwrap();
                 let write_ok = serde_json::to_writer(&mut w.stdin, &req)
                     .and_then(|_| w.stdin.write_all(b"\n").map_err(serde_json::Error::io))
@@ -436,6 +475,18 @@ where
                         if let Some(dead) = worker.take() {
                             dead.kill();
                         }
+                        break;
+                    }
+                    if ctrl.take_skip_for(&job.rel_path) {
+                        if let Some(dead) = worker.take() {
+                            dead.kill();
+                        }
+                        let _ = tx.send(WorkerMsg::FileFailed {
+                            file_id: job.file_id,
+                            document_id: job.document_id,
+                            rel_path: job.rel_path.clone(),
+                            error_code: error_codes::SKIPPED.to_string(),
+                        });
                         break;
                     }
                     let elapsed = last_activity.elapsed();
@@ -533,10 +584,20 @@ where
     // Single DB writer loop: batch pages per document (commit every 5 pages or on file done)
     let mut page_buffers: HashMap<i64, Vec<NewPage>> = HashMap::new();
     let mut conf_sums: HashMap<i64, (f64, usize)> = HashMap::new();
+    let mut active_files: Vec<(i64, String)> = Vec::new();
 
     let batch_size = if config.low_end_mode { 2 } else { 5 };
     for msg in rx_msg {
         match msg {
+            WorkerMsg::FileStarted { file_id, rel_path } => {
+                active_files.retain(|(id, _)| *id != file_id);
+                active_files.push((file_id, rel_path.clone()));
+                on_event(IndexEvent::ScanProgress {
+                    done: done_count,
+                    total,
+                    current_file: rel_path,
+                });
+            }
             WorkerMsg::Page {
                 document_id,
                 page_no,
@@ -582,14 +643,16 @@ where
                 db.mark_document_done(document_id, total_pages, mean_conf, now_unix_secs())?;
                 stats.extracted += 1;
                 done_count += 1;
-                on_event(IndexEvent::FileIndexed {
-                    file_id,
-                    rel_path: rel_path.clone(),
-                });
+                active_files.retain(|(id, _)| *id != file_id);
+                let next_active = active_files
+                    .first()
+                    .map(|(_, p)| p.clone())
+                    .unwrap_or_default();
+                on_event(IndexEvent::FileIndexed { file_id, rel_path });
                 on_event(IndexEvent::ScanProgress {
                     done: done_count,
                     total,
-                    current_file: rel_path,
+                    current_file: next_active,
                 });
             }
             WorkerMsg::FileFailed {
@@ -607,15 +670,20 @@ where
                 db.mark_document_failed(document_id, &error_code, now_unix_secs())?;
                 stats.failed += 1;
                 done_count += 1;
+                active_files.retain(|(id, _)| *id != file_id);
+                let next_active = active_files
+                    .first()
+                    .map(|(_, p)| p.clone())
+                    .unwrap_or_default();
                 on_event(IndexEvent::FileFailed {
                     file_id,
-                    rel_path: rel_path.clone(),
+                    rel_path,
                     error_code,
                 });
                 on_event(IndexEvent::ScanProgress {
                     done: done_count,
                     total,
-                    current_file: rel_path,
+                    current_file: next_active,
                 });
             }
         }
