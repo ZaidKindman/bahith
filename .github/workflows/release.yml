@@ -1,21 +1,27 @@
-name: Release & GitHub Pages
+name: Release
 
 on:
   push:
     branches:
       - main
       - master
+    paths-ignore:
+      - "website/**"
+      - "README.md"
+      - "README-AR.md"
+      - "BUILD.md"
+      - "PROGRESS.md"
+      - "DECISIONS.md"
+      - "docs/**"
     tags:
       - "v*"
   workflow_dispatch:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
-  group: release-and-pages-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -47,11 +53,8 @@ jobs:
           npm run check
           npm run build
 
-      - name: Install Tauri CLI v2
-        run: cargo install tauri-cli --version "^2" --locked
-
       - name: Build Windows NSIS offline installer (.exe)
-        run: cargo tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.conf.json
+        run: npx --yes @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows.conf.json
 
       - name: Stage standardized Windows release assets
         shell: pwsh
@@ -122,12 +125,9 @@ jobs:
           OMP_THREAD_LIMIT: "1"
         run: cargo test --workspace
 
-      - name: Install Tauri CLI v2
-        run: cargo install tauri-cli --version "^2" --locked
-
       - name: Build .deb & .AppImage + CLI
         run: |
-          cargo tauri build --target x86_64-unknown-linux-gnu --bundles deb,appimage
+          npx --yes @tauri-apps/cli@2 build --target x86_64-unknown-linux-gnu --bundles deb,appimage
           cargo build --release -p bahith-cli --target x86_64-unknown-linux-gnu
 
       - name: Build Arch Linux package (.pkg.tar.zst) & stage Linux assets
@@ -188,7 +188,6 @@ jobs:
           else
             echo "tag=latest" >> "$GITHUB_OUTPUT"
             echo "title=باحث — أحدث إصدار (Bahith Latest)" >> "$GITHUB_OUTPUT"
-            # Move rolling 'latest' tag to current commit so Releases always reflect latest code
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git tag -f latest HEAD
@@ -215,33 +214,3 @@ jobs:
             - **بصمات التحقق**: `SHA256SUMS.txt`
 
             لا يتطلب تثبيت Tesseract أو Office أو أي حزم لغات، ويعمل بالكامل بدون اتصال بالإنترنت.
-
-  deploy-pages:
-    name: Deploy Official Website (GitHub Pages)
-    needs: [publish-release]
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Configure website with repository metadata
-        run: |
-          cat > website/config.js <<EOF
-          window.BAHITH_REPO = "${{ github.repository }}";
-          window.BAHITH_COMMIT = "${{ github.sha }}";
-          window.BAHITH_UPDATED_AT = "$(date -u +%Y-%m-%dT%H:%M:%SZ)";
-          EOF
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: website
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
