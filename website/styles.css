@@ -93,8 +93,11 @@ a:hover {
 mark {
   background: var(--highlight);
   color: var(--highlight-ink);
+  padding-block: 0.05rem;
   padding-inline: 0.35rem;
   border-radius: 5px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .site-header {
@@ -234,9 +237,9 @@ mark {
 
 .hero h1 {
   margin: 0;
-  font-size: clamp(1.9rem, 4vw, 3rem);
-  line-height: 1.3;
-  max-inline-size: 24ch;
+  font-size: clamp(1.9rem, 4vw, 2.85rem);
+  line-height: 1.5;
+  max-inline-size: 26ch;
 }
 
 .hero-desc {
@@ -296,8 +299,14 @@ mark {
 
 .download-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.1rem;
+}
+
+@media (max-width: 760px) {
+  .download-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .dl-card {
@@ -358,9 +367,9 @@ mark {
 
 .cmd-box code {
   flex: 1;
-  font-size: 0.8rem;
-  overflow-x: auto;
-  white-space: nowrap;
+  font-size: 0.82rem;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .copy-btn {
@@ -386,8 +395,20 @@ mark {
 
 .features-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1rem;
+}
+
+@media (max-width: 980px) {
+  .features-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .features-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .feature-card {
