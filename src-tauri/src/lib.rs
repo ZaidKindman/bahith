@@ -30,6 +30,8 @@ pub struct AppSettings {
     pub ocr_quality: OcrQuality,
     pub always_ocr_pdf: bool,
     pub exact_letters: bool,
+    #[serde(default)]
+    pub low_end_mode: bool,
     pub excluded_subfolders: Vec<String>,
     pub worker_count: usize,
     pub theme: String,
@@ -41,6 +43,7 @@ impl Default for AppSettings {
             ocr_quality: OcrQuality::Accurate,
             always_ocr_pdf: false,
             exact_letters: false,
+            low_end_mode: false,
             excluded_subfolders: Vec::new(),
             worker_count: IndexConfig::default_worker_count(),
             theme: "system".to_string(),
@@ -356,6 +359,7 @@ async fn start_indexing(
             page_timeout_secs: 60,
             ocr_quality: settings.ocr_quality,
             always_ocr_pdf: settings.always_ocr_pdf,
+            low_end_mode: settings.low_end_mode,
             pdfium_dir,
             tessdata_dir,
             scan_options: ScanOptions {
@@ -588,6 +592,7 @@ async fn reocr_file(file_id: i64, state: State<'_, AppState>) -> Result<(), Stri
         let opts = ExtractOptions {
             ocr_quality: OcrQuality::Accurate,
             always_ocr_pdf: true,
+            low_end_mode: false,
             pdfium_dir,
             tessdata_dir,
             start_page: 1,

@@ -12,6 +12,8 @@ pub struct WorkerRequest {
     pub start_page: i64,
     pub ocr_quality: OcrQuality,
     pub always_ocr_pdf: bool,
+    #[serde(default)]
+    pub low_end_mode: bool,
     pub pdfium_dir: Option<PathBuf>,
     pub tessdata_dir: Option<PathBuf>,
 }
@@ -63,7 +65,7 @@ pub fn run_worker_loop() -> CoreResult<()> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
 
-    let mut cached_ocr: Option<(OcrQuality, Option<PathBuf>, TesseractOcrEngine)> = None;
+    let mut cached_ocr: Option<(OcrQuality, bool, Option<PathBuf>, TesseractOcrEngine)> = None;
 
     for line in stdin.lock().lines() {
         let line = match line {
@@ -88,23 +90,38 @@ pub fn run_worker_loop() -> CoreResult<()> {
             }
         };
 
-        // Lazily initialize or reload Tesseract if quality/tessdata changed
+        // Lazily initialize or reload Tesseract if quality/low_end_mode/tessdata changed
         let need_reload = match &cached_ocr {
-            Some((q, dir, _)) => *q != req.ocr_quality || *dir != req.tessdata_dir,
+            Some((q, low, dir, _)) => {
+                *q != req.ocr_quality || *low != req.low_end_mode || *dir != req.tessdata_dir
+            }
             None => true,
         };
         if need_reload {
-            cached_ocr = TesseractOcrEngine::new(req.ocr_quality, req.tessdata_dir.as_deref())
-                .ok()
-                .map(|eng| (req.ocr_quality, req.tessdata_dir.clone(), eng));
+            cached_ocr = TesseractOcrEngine::new_with_options(
+                req.ocr_quality,
+                req.tessdata_dir.as_deref(),
+                req.low_end_mode,
+            )
+            .ok()
+            .map(|eng| {
+                (
+                    req.ocr_quality,
+                    req.low_end_mode,
+                    req.tessdata_dir.clone(),
+                    eng,
+                )
+            });
         }
 
-        let ocr_ref: Option<&dyn OcrEngine> =
-            cached_ocr.as_ref().map(|(_, _, eng)| eng as &dyn OcrEngine);
+        let ocr_ref: Option<&dyn OcrEngine> = cached_ocr
+            .as_ref()
+            .map(|(_, _, _, eng)| eng as &dyn OcrEngine);
 
         let opts = ExtractOptions {
             ocr_quality: req.ocr_quality,
             always_ocr_pdf: req.always_ocr_pdf,
+            low_end_mode: req.low_end_mode,
             pdfium_dir: req.pdfium_dir.clone(),
             tessdata_dir: req.tessdata_dir.clone(),
             start_page: req.start_page,

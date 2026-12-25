@@ -57,6 +57,8 @@ enum Commands {
         quality: CliQuality,
         #[arg(long)]
         always_ocr_pdf: bool,
+        #[arg(long)]
+        low_end: bool,
     },
     /// Search an indexed folder.
     Search {
@@ -147,6 +149,7 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
             workers,
             quality,
             always_ocr_pdf,
+            low_end,
         } => {
             let db_path = db.unwrap_or_else(default_db_path);
             let mut database = Database::open(&db_path)?;
@@ -163,6 +166,7 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
                     CliQuality::Accurate => OcrQuality::Accurate,
                 },
                 always_ocr_pdf,
+                low_end_mode: low_end,
                 pdfium_dir: None,
                 tessdata_dir: None,
                 scan_options: ScanOptions::default(),

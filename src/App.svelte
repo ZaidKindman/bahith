@@ -29,6 +29,7 @@
     ocr_quality: "accurate",
     always_ocr_pdf: false,
     exact_letters: false,
+    low_end_mode: false,
     excluded_subfolders: [],
     worker_count: 2,
     theme: "system",

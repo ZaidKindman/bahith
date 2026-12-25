@@ -41,9 +41,13 @@ impl Extractor for PdfExtractor {
             }
         };
 
-        let target_dpi: f32 = match opts.ocr_quality {
-            OcrQuality::Fast => 200.0,
-            OcrQuality::Accurate => 300.0,
+        let (target_dpi, max_side): (f32, f32) = if opts.low_end_mode {
+            (150.0, 2000.0)
+        } else {
+            match opts.ocr_quality {
+                OcrQuality::Fast => (200.0, 3200.0),
+                OcrQuality::Accurate => (300.0, 4000.0),
+            }
         };
 
         for (idx, page) in doc.pages().iter().enumerate() {
@@ -58,7 +62,7 @@ impl Extractor for PdfExtractor {
             let needs_ocr = opts.always_ocr_pdf || should_ocr_page(&native_text, has_large_image);
 
             if needs_ocr && let Some(engine) = ocr {
-                let img = render_page(&page, target_dpi)?;
+                let img = render_page(&page, target_dpi, max_side)?;
                 let res = engine.recognize(&img)?;
                 sink.on_page(ExtractedPage {
                     page_no,
@@ -72,7 +76,7 @@ impl Extractor for PdfExtractor {
             // If page has good text AND large images, OCR the page/images too and append.
             if has_large_image && let Some(engine) = ocr {
                 let mut combined = native_text.clone();
-                let img = render_page(&page, target_dpi)?;
+                let img = render_page(&page, target_dpi, max_side)?;
                 if let Ok(res) = engine.recognize(&img)
                     && !res.text.trim().is_empty()
                 {
@@ -177,11 +181,10 @@ fn page_has_large_image(page: &PdfPage<'_>) -> bool {
     false
 }
 
-fn render_page(page: &PdfPage<'_>, dpi: f32) -> CoreResult<image::DynamicImage> {
+fn render_page(page: &PdfPage<'_>, dpi: f32, max_side: f32) -> CoreResult<image::DynamicImage> {
     let scale = dpi / 72.0;
     let raw_w = (page.width().value * scale).round().max(1.0);
     let raw_h = (page.height().value * scale).round().max(1.0);
-    let max_side = 4000.0_f32;
     let factor = if raw_w.max(raw_h) > max_side {
         max_side / raw_w.max(raw_h)
     } else {

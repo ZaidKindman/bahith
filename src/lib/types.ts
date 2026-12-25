@@ -64,6 +64,7 @@ export interface AppSettings {
   ocr_quality: OcrQuality;
   always_ocr_pdf: boolean;
   exact_letters: boolean;
+  low_end_mode: boolean;
   excluded_subfolders: string[];
   worker_count: number;
   theme: ThemeMode;

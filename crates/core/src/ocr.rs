@@ -29,20 +29,35 @@ pub trait OcrEngine: Send + Sync {
 /// Never relies on system `TESSDATA_PREFIX`.
 pub struct TesseractOcrEngine {
     tessdata_dir: PathBuf,
+    low_end_mode: bool,
     api: Mutex<TesseractAPI>,
 }
 
 impl TesseractOcrEngine {
     pub fn new(quality: OcrQuality, explicit_dir: Option<&Path>) -> CoreResult<Self> {
-        let dir = locate_tessdata_dir(quality, explicit_dir)?;
+        Self::new_with_options(quality, explicit_dir, false)
+    }
+
+    pub fn new_with_options(
+        quality: OcrQuality,
+        explicit_dir: Option<&Path>,
+        low_end_mode: bool,
+    ) -> CoreResult<Self> {
+        let effective_quality = if low_end_mode {
+            OcrQuality::Fast
+        } else {
+            quality
+        };
+        let dir = locate_tessdata_dir(effective_quality, explicit_dir)?;
         let api = TesseractAPI::new()
             .map_err(|e| CoreError::Corrupt(format!("tesseract new failed: {e}")))?;
         api.init(&dir, "ara+eng").map_err(|e| {
             CoreError::Corrupt(format!("tesseract init failed at {}: {e}", dir.display()))
         })?;
-        let _ = api.set_variable("user_defined_dpi", "300");
+        let _ = api.set_variable("user_defined_dpi", if low_end_mode { "150" } else { "300" });
         Ok(Self {
             tessdata_dir: dir,
+            low_end_mode,
             api: Mutex::new(api),
         })
     }
@@ -74,7 +89,7 @@ impl TesseractOcrEngine {
         let (w, h) = gray.dimensions();
         api.set_image(gray.as_raw(), w as i32, h as i32, 1, w as i32)
             .map_err(|e| CoreError::Corrupt(format!("tesseract set_image failed: {e}")))?;
-        let _ = api.set_source_resolution(300);
+        let _ = api.set_source_resolution(if self.low_end_mode { 150 } else { 300 });
         let text = api
             .get_utf8_text()
             .map_err(|e| CoreError::Corrupt(format!("tesseract get_utf8_text failed: {e}")))?;
@@ -88,7 +103,8 @@ impl TesseractOcrEngine {
 
 impl OcrEngine for TesseractOcrEngine {
     fn recognize(&self, image: &DynamicImage) -> CoreResult<OcrPage> {
-        let mut gray = preprocess_for_ocr(image);
+        let max_side = if self.low_end_mode { 2000 } else { 4000 };
+        let mut gray = preprocess_for_ocr_with_limit(image, max_side);
 
         // 1. Try OSD orientation detection when image is large enough
         if let Some(deg) = self.detect_orientation(&gray) {
@@ -96,6 +112,26 @@ impl OcrEngine for TesseractOcrEngine {
         }
 
         let mut best = self.recognize_gray(&gray)?;
+        if self.low_end_mode {
+            // Low-end PC mode: single-pass fast path unless text is completely empty (< 5 chars),
+            // in which case probe 270°/90° once on a compact 1200px copy.
+            if count_meaningful_chars(&best.text) < 5 {
+                let mut best_score = score_ocr_page(&best);
+                let probe_base = downscale_if_larger(&gray, 1200);
+                for deg in [270, 90] {
+                    let cand_img = rotate_gray(&probe_base, deg);
+                    if let Ok(cand) = self.recognize_gray(&cand_img) {
+                        let s = score_ocr_page(&cand);
+                        if s > best_score {
+                            best = cand;
+                            best_score = s;
+                        }
+                    }
+                }
+            }
+            return Ok(best);
+        }
+
         let mut best_score = score_ocr_page(&best);
 
         // 2. Fallback orientation probe if OSD missed a rotated scan (e.g. single-line page).
@@ -183,21 +219,30 @@ fn rotate_gray(img: &GrayImage, deg_cw: i32) -> GrayImage {
 
 /// Preprocess an image for Tesseract LSTM OCR:
 /// - Convert to grayscale (do not force hard binarization, which hurts anti-aliased Arabic glyphs)
-/// - Upscale small images (< 1000 px on longest side) 2x with Lanczos3, capped at 4000 px.
+/// - Upscale small images (< 1000 px on longest side) 2x with Lanczos3, capped at `max_side`.
 pub fn preprocess_for_ocr(image: &DynamicImage) -> GrayImage {
+    preprocess_for_ocr_with_limit(image, 4000)
+}
+
+pub fn preprocess_for_ocr_with_limit(image: &DynamicImage, max_side: u32) -> GrayImage {
     let gray = image.to_luma8();
     let (w, h) = gray.dimensions();
     let longest = w.max(h);
+    let filter = if max_side <= 2000 {
+        imageops::FilterType::Triangle
+    } else {
+        imageops::FilterType::Lanczos3
+    };
     if longest > 0 && longest < 1000 {
-        let scale = (2.0_f32).min(4000.0 / longest as f32);
+        let scale = (2.0_f32).min(max_side as f32 / longest as f32);
         let nw = ((w as f32) * scale).round() as u32;
         let nh = ((h as f32) * scale).round() as u32;
-        imageops::resize(&gray, nw, nh, imageops::FilterType::Lanczos3)
-    } else if longest > 4000 {
-        let scale = 4000.0 / longest as f32;
+        imageops::resize(&gray, nw, nh, filter)
+    } else if longest > max_side {
+        let scale = max_side as f32 / longest as f32;
         let nw = ((w as f32) * scale).round() as u32;
         let nh = ((h as f32) * scale).round() as u32;
-        imageops::resize(&gray, nw, nh, imageops::FilterType::Lanczos3)
+        imageops::resize(&gray, nw, nh, filter)
     } else {
         gray
     }
@@ -358,6 +403,40 @@ mod tests {
             assert!(
                 all_norm.contains(expected_norm),
                 "OCR fixture {rel} missing '{expected_norm}'; got: '{all_norm}'"
+            );
+        }
+    }
+
+    #[test]
+    fn low_end_mode_speed_and_accuracy_eval() {
+        let eval_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/ocr_eval");
+        let gt = std::fs::read_to_string(eval_dir.join("ground_truth.txt")).unwrap();
+        let gt_norm = normalize(&gt);
+
+        let eng_normal = TesseractOcrEngine::new_with_options(OcrQuality::Accurate, None, false)
+            .expect("normal engine");
+        let eng_low = TesseractOcrEngine::new_with_options(OcrQuality::Accurate, None, true)
+            .expect("low-end engine");
+
+        for name in ["clean_300dpi.png", "clean_150dpi.png", "rotated_300dpi.png"] {
+            let img = image::open(eval_dir.join(name)).unwrap();
+
+            let t0 = std::time::Instant::now();
+            let r_norm = eng_normal.recognize(&img).unwrap();
+            let ms_norm = t0.elapsed().as_millis();
+            let (ca_n, wa_n) = eval_accuracy(&gt_norm, &normalize(&r_norm.text));
+
+            let t1 = std::time::Instant::now();
+            let r_low = eng_low.recognize(&img).unwrap();
+            let ms_low = t1.elapsed().as_millis();
+            let (ca_l, wa_l) = eval_accuracy(&gt_norm, &normalize(&r_low.text));
+
+            eprintln!(
+                "[LOW_END_COMPARE] {name}: normal=({ca_n:.2}% char, {wa_n:.2}% word, {ms_norm}ms) | low_end=({ca_l:.2}% char, {wa_l:.2}% word, {ms_low}ms)"
+            );
+            assert!(
+                ca_l >= 80.0,
+                "low-end char accuracy too low on {name}: {ca_l:.2}%"
             );
         }
     }

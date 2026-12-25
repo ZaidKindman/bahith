@@ -23,6 +23,7 @@ pub struct IndexConfig {
     pub page_timeout_secs: u64,
     pub ocr_quality: OcrQuality,
     pub always_ocr_pdf: bool,
+    pub low_end_mode: bool,
     pub pdfium_dir: Option<PathBuf>,
     pub tessdata_dir: Option<PathBuf>,
     pub scan_options: ScanOptions,
@@ -152,14 +153,28 @@ struct SpawnedWorker {
 }
 
 impl SpawnedWorker {
-    fn spawn(exe: &Path) -> CoreResult<Self> {
-        let mut child = Command::new(exe)
-            .arg("--extract-worker")
+    fn spawn(exe: &Path, low_priority: bool) -> CoreResult<Self> {
+        let mut cmd = if low_priority && cfg!(unix) && Path::new("/usr/bin/nice").exists() {
+            let mut c = Command::new("/usr/bin/nice");
+            c.args(["-n", "10"]).arg(exe);
+            c
+        } else {
+            Command::new(exe)
+        };
+        cmd.arg("--extract-worker")
             .env("OMP_THREAD_LIMIT", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null());
+
+        #[cfg(target_os = "windows")]
+        if low_priority {
+            use std::os::windows::process::CommandExt;
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+            cmd.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
+        }
+
+        let mut child = cmd.spawn()?;
 
         let stdin = child
             .stdin
@@ -339,7 +354,12 @@ where
         return Ok(stats);
     }
 
-    let worker_count = config.worker_count.max(1).min(jobs.len());
+    let effective_workers = if config.low_end_mode {
+        1
+    } else {
+        config.worker_count.max(1)
+    };
+    let worker_count = effective_workers.min(jobs.len());
     let job_queue = Arc::new(Mutex::new(jobs));
     let (tx_msg, rx_msg) = mpsc::channel::<WorkerMsg>();
 
@@ -367,7 +387,7 @@ where
                 };
 
                 if worker.is_none() {
-                    match SpawnedWorker::spawn(&cfg.worker_exe) {
+                    match SpawnedWorker::spawn(&cfg.worker_exe, cfg.low_end_mode) {
                         Ok(w) => worker = Some(w),
                         Err(_) => {
                             let _ = tx.send(WorkerMsg::FileFailed {
@@ -386,6 +406,7 @@ where
                     start_page: job.start_page,
                     ocr_quality: cfg.ocr_quality,
                     always_ocr_pdf: cfg.always_ocr_pdf,
+                    low_end_mode: cfg.low_end_mode,
                     pdfium_dir: cfg.pdfium_dir.clone(),
                     tessdata_dir: cfg.tessdata_dir.clone(),
                 };
@@ -513,6 +534,7 @@ where
     let mut page_buffers: HashMap<i64, Vec<NewPage>> = HashMap::new();
     let mut conf_sums: HashMap<i64, (f64, usize)> = HashMap::new();
 
+    let batch_size = if config.low_end_mode { 2 } else { 5 };
     for msg in rx_msg {
         match msg {
             WorkerMsg::Page {
@@ -538,7 +560,7 @@ where
                     source: source.as_str().to_string(),
                     confidence,
                 });
-                if buf.len() >= 5 {
+                if buf.len() >= batch_size {
                     db.upsert_pages_batch(document_id, buf)?;
                     buf.clear();
                 }

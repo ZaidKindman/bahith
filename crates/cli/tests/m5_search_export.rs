@@ -43,6 +43,7 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
         page_timeout_secs: 60,
         ocr_quality: OcrQuality::Accurate,
         always_ocr_pdf: false,
+        low_end_mode: false,
         pdfium_dir: Some(root.join("resources/pdfium/linux-x64")),
         tessdata_dir: Some(root.join("resources/tessdata")),
         scan_options: ScanOptions::default(),

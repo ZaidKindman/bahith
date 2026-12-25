@@ -27,6 +27,7 @@
   let ocrQuality = $state(settings.ocr_quality);
   let alwaysOcrPdf = $state(settings.always_ocr_pdf);
   let exactLetters = $state(settings.exact_letters);
+  let lowEndMode = $state(settings.low_end_mode ?? false);
   let excludedText = $state(settings.excluded_subfolders.join("\n"));
   let workerCount = $state(settings.worker_count);
   let theme = $state(settings.theme);
@@ -47,6 +48,7 @@
         ocr_quality: ocrQuality,
         always_ocr_pdf: alwaysOcrPdf,
         exact_letters: exactLetters,
+        low_end_mode: lowEndMode,
         excluded_subfolders,
         worker_count: Math.max(1, Math.min(8, Number(workerCount) || 1)),
         theme,
@@ -91,9 +93,28 @@
         <span>{AR.exactLetters}</span>
       </label>
 
+      <div class="field" style="background:var(--surface-muted); padding:0.75rem; border-radius:var(--radius); border:1px solid var(--border);">
+        <label class="checkbox-label">
+          <input type="checkbox" bind:checked={lowEndMode} />
+          <span style="font-weight:600;">{AR.lowEndMode}</span>
+        </label>
+        <p class="muted" style="margin:0.25rem 0 0; font-size:0.86rem;">{AR.lowEndModeHint}</p>
+      </div>
+
       <div class="field">
         <label for="worker-count">{AR.workerCount}</label>
-        <input id="worker-count" type="number" min="1" max="8" bind:value={workerCount} style="inline-size:6rem;" />
+        <input
+          id="worker-count"
+          type="number"
+          min="1"
+          max="8"
+          disabled={lowEndMode}
+          bind:value={workerCount}
+          style="inline-size:6rem;"
+        />
+        {#if lowEndMode}
+          <span class="muted" style="font-size:0.84rem;">{AR.lowEndModeActiveWorkerNote}</span>
+        {/if}
       </div>
 
       <div class="field">

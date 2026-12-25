@@ -39,6 +39,7 @@ impl PageSource {
 pub struct ExtractOptions {
     pub ocr_quality: OcrQuality,
     pub always_ocr_pdf: bool,
+    pub low_end_mode: bool,
     pub pdfium_dir: Option<PathBuf>,
     pub tessdata_dir: Option<PathBuf>,
     /// 1-based page number to resume from (skip pages < start_page).
@@ -50,6 +51,7 @@ impl Default for ExtractOptions {
         Self {
             ocr_quality: OcrQuality::Accurate,
             always_ocr_pdf: false,
+            low_end_mode: false,
             pdfium_dir: None,
             tessdata_dir: None,
             start_page: 1,
