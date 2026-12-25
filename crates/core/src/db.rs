@@ -1,5 +1,5 @@
-use crate::error::CoreResult;
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::error::{CoreError, CoreResult};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -617,6 +617,319 @@ impl Database {
             params![folder_id],
         )?;
         Ok(n)
+    }
+
+    // ---- Folder Relocation & Portable Index Transfer ----
+
+    /// Update a saved folder's path after moving it to another drive or directory.
+    /// Keeps existing file/document mappings intact so unchanged files skip re-OCR completely.
+    pub fn relocate_folder(
+        &mut self,
+        folder_id: i64,
+        new_path: &str,
+        new_path_rel_app: Option<&str>,
+    ) -> CoreResult<FolderRecord> {
+        let existing_target: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM folders WHERE path = ?1 AND id != ?2",
+                params![new_path, folder_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+
+        let active_id = if let Some(target_id) = existing_target {
+            // New path is already tracked; remove the stale duplicate entry without pruning shared documents.
+            self.conn
+                .execute("DELETE FROM folders WHERE id = ?1", params![folder_id])?;
+            self.conn.execute(
+                "UPDATE folders SET path_rel_app = COALESCE(?1, path_rel_app) WHERE id = ?2",
+                params![new_path_rel_app, target_id],
+            )?;
+            target_id
+        } else {
+            let updated = self.conn.execute(
+                "UPDATE folders SET path = ?1, path_rel_app = ?2 WHERE id = ?3",
+                params![new_path, new_path_rel_app, folder_id],
+            )?;
+            if updated == 0 {
+                return Err(CoreError::InvalidArg("folder not found".to_string()));
+            }
+            folder_id
+        };
+
+        self.get_folder(active_id)?
+            .ok_or_else(|| CoreError::InvalidArg("folder not found".to_string()))
+    }
+
+    /// Export extracted documents and pages (keyed by BLAKE3 `content_hash`) into a compact,
+    /// OS-independent `.bahithidx` SQLite file so another PC or drive can reuse all OCR/text
+    /// without touching source files or re-running OCR.
+    pub fn export_index_bundle(
+        &self,
+        folder_id: Option<i64>,
+        dest_path: &Path,
+    ) -> CoreResult<IndexTransferStats> {
+        if let Some(parent) = dest_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        if dest_path.exists() {
+            std::fs::remove_file(dest_path)?;
+        }
+
+        let mut bundle = Connection::open(dest_path)?;
+        bundle.execute_batch(
+            "PRAGMA journal_mode = OFF;
+             PRAGMA synchronous = OFF;
+             CREATE TABLE bundle_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO bundle_meta(key, value) VALUES ('format', 'bahith-index-v1');
+             CREATE TABLE documents (
+                 id INTEGER PRIMARY KEY,
+                 content_hash TEXT NOT NULL UNIQUE,
+                 pipeline_version INTEGER NOT NULL,
+                 page_count INTEGER NOT NULL DEFAULT 0,
+                 mean_confidence REAL,
+                 extracted_at INTEGER
+             );
+             CREATE TABLE pages (
+                 document_id INTEGER NOT NULL,
+                 page_no INTEGER NOT NULL,
+                 text TEXT NOT NULL,
+                 norm_text TEXT NOT NULL,
+                 source TEXT NOT NULL,
+                 confidence REAL,
+                 UNIQUE(document_id, page_no)
+             );",
+        )?;
+
+        let docs: Vec<BundleDocRow> = match folder_id {
+            Some(fid) => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT DISTINCT d.id, d.content_hash, d.pipeline_version, d.page_count, d.mean_confidence, d.extracted_at
+                     FROM documents d
+                     JOIN files fl ON fl.document_id = d.id
+                     WHERE fl.folder_id = ?1 AND fl.present = 1 AND d.status = 'done'",
+                )?;
+                let rows = stmt.query_map(params![fid], BundleDocRow::from_row)?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            }
+            None => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT id, content_hash, pipeline_version, page_count, mean_confidence, extracted_at
+                     FROM documents WHERE status = 'done'",
+                )?;
+                let rows = stmt.query_map([], BundleDocRow::from_row)?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            }
+        };
+
+        let mut stats = IndexTransferStats::default();
+        let tx = bundle.transaction()?;
+        {
+            let mut ins_doc = tx.prepare(
+                "INSERT INTO documents (content_hash, pipeline_version, page_count, mean_confidence, extracted_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            let mut ins_page = tx.prepare(
+                "INSERT INTO pages (document_id, page_no, text, norm_text, source, confidence)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            let mut sel_pages = self.conn.prepare(
+                "SELECT page_no, text, norm_text, source, confidence
+                 FROM pages WHERE document_id = ?1 ORDER BY page_no ASC",
+            )?;
+
+            for doc in docs {
+                ins_doc.execute(params![
+                    doc.content_hash,
+                    doc.pipeline_version,
+                    doc.page_count,
+                    doc.mean_confidence,
+                    doc.extracted_at
+                ])?;
+                let bundle_doc_id = tx.last_insert_rowid();
+                stats.documents_transferred += 1;
+
+                let page_rows = sel_pages.query_map(params![doc.id], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<f64>>(4)?,
+                    ))
+                })?;
+                for page in page_rows {
+                    let (page_no, text, norm_text, source, confidence) = page?;
+                    ins_page.execute(params![
+                        bundle_doc_id,
+                        page_no,
+                        text,
+                        norm_text,
+                        source,
+                        confidence
+                    ])?;
+                    stats.pages_transferred += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(stats)
+    }
+
+    /// Import a `.bahithidx` index bundle (or another `bahith.db`) into this database,
+    /// merging all completed documents and pages by `content_hash`. Existing up-to-date
+    /// hashes are skipped; FTS5 trigram index updates automatically via triggers.
+    pub fn import_index_bundle(&mut self, src_path: &Path) -> CoreResult<IndexTransferStats> {
+        if !src_path.exists() {
+            return Err(CoreError::InvalidArg("index file not found".to_string()));
+        }
+        let src = Connection::open_with_flags(
+            src_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| CoreError::Corrupt(format!("cannot open index bundle: {e}")))?;
+
+        // Support importing either a `.bahithidx` bundle or a full `bahith.db` file
+        let has_status_col: bool = src
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('documents') WHERE name = 'status'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0)
+            > 0;
+
+        let select_docs_sql = if has_status_col {
+            "SELECT id, content_hash, pipeline_version, page_count, mean_confidence, extracted_at
+             FROM documents WHERE status = 'done'"
+        } else {
+            "SELECT id, content_hash, pipeline_version, page_count, mean_confidence, extracted_at
+             FROM documents"
+        };
+
+        let docs: Vec<BundleDocRow> = {
+            let mut stmt = src
+                .prepare(select_docs_sql)
+                .map_err(|e| CoreError::Corrupt(format!("invalid index bundle: {e}")))?;
+            let rows = stmt.query_map([], BundleDocRow::from_row)?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+
+        let mut stats = IndexTransferStats::default();
+        let tx = self.conn.transaction()?;
+        {
+            let mut sel_existing = tx.prepare(
+                "SELECT id, pipeline_version, status FROM documents WHERE content_hash = ?1",
+            )?;
+            let mut upsert_doc = tx.prepare(
+                "INSERT INTO documents (content_hash, pipeline_version, page_count, status, error, mean_confidence, extracted_at)
+                 VALUES (?1, ?2, ?3, 'done', NULL, ?4, ?5)
+                 ON CONFLICT(content_hash) DO UPDATE SET
+                   pipeline_version = excluded.pipeline_version,
+                   page_count = excluded.page_count,
+                   status = 'done',
+                   error = NULL,
+                   mean_confidence = excluded.mean_confidence,
+                   extracted_at = excluded.extracted_at",
+            )?;
+            let mut del_pages = tx.prepare("DELETE FROM pages WHERE document_id = ?1")?;
+            let mut ins_page = tx.prepare(
+                "INSERT INTO pages (document_id, page_no, text, norm_text, source, confidence)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            let mut sel_src_pages = src.prepare(
+                "SELECT page_no, text, norm_text, source, confidence
+                 FROM pages WHERE document_id = ?1 ORDER BY page_no ASC",
+            )?;
+
+            for doc in docs {
+                let existing: Option<(i64, i64, String)> = sel_existing
+                    .query_row(params![&doc.content_hash], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })
+                    .optional()?;
+
+                if let Some((_, cur_pv, cur_status)) = &existing
+                    && cur_status == "done"
+                    && *cur_pv >= doc.pipeline_version
+                {
+                    stats.documents_skipped += 1;
+                    continue;
+                }
+
+                upsert_doc.execute(params![
+                    &doc.content_hash,
+                    doc.pipeline_version,
+                    doc.page_count,
+                    doc.mean_confidence,
+                    doc.extracted_at
+                ])?;
+                let target_doc_id: i64 = match existing {
+                    Some((id, _, _)) => {
+                        del_pages.execute(params![id])?;
+                        id
+                    }
+                    None => tx.last_insert_rowid(),
+                };
+
+                let page_rows = sel_src_pages.query_map(params![doc.id], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<f64>>(4)?,
+                    ))
+                })?;
+                for page in page_rows {
+                    let (page_no, text, norm_text, source, confidence) = page?;
+                    ins_page.execute(params![
+                        target_doc_id,
+                        page_no,
+                        text,
+                        norm_text,
+                        source,
+                        confidence
+                    ])?;
+                    stats.pages_transferred += 1;
+                }
+                stats.documents_transferred += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(stats)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IndexTransferStats {
+    pub documents_transferred: usize,
+    pub documents_skipped: usize,
+    pub pages_transferred: usize,
+}
+
+struct BundleDocRow {
+    id: i64,
+    content_hash: String,
+    pipeline_version: i64,
+    page_count: i64,
+    mean_confidence: Option<f64>,
+    extracted_at: Option<i64>,
+}
+
+impl BundleDocRow {
+    fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            content_hash: r.get(1)?,
+            pipeline_version: r.get(2)?,
+            page_count: r.get(3)?,
+            mean_confidence: r.get(4)?,
+            extracted_at: r.get(5)?,
+        })
     }
 }
 

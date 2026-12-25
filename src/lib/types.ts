@@ -104,3 +104,9 @@ export interface ExportSummary {
   dest_inside_indexed_folder: boolean;
   excluded_rel_path: string | null;
 }
+
+export interface IndexTransferStats {
+  documents_transferred: number;
+  documents_skipped: number;
+  pages_transferred: number;
+}

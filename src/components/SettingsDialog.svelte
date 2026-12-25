@@ -7,6 +7,8 @@
     dataLocation,
     onSave,
     onOpenDataLocation,
+    onExportIndex,
+    onImportIndex,
     onClearIndex,
     onReindex,
     onClose,
@@ -15,6 +17,8 @@
     dataLocation: DataLocationInfo | null;
     onSave: (next: AppSettings) => Promise<void>;
     onOpenDataLocation: () => void;
+    onExportIndex: () => Promise<string | null>;
+    onImportIndex: () => Promise<string | null>;
     onClearIndex: () => Promise<void>;
     onReindex: () => void;
     onClose: () => void;
@@ -28,6 +32,7 @@
   let theme = $state(settings.theme);
 
   let confirmingClear = $state(false);
+  let transferStatus = $state<string | null>(null);
   let qualityChanged = $derived(ocrQuality !== settings.ocr_quality);
   let saving = $state(false);
 
@@ -125,6 +130,30 @@
           {/if}
         </div>
       {/if}
+
+      <div class="field" style="border-block-start:1px solid var(--border); padding-block-start:1rem;">
+        <span style="font-weight:600; font-size:0.95rem;">{AR.indexTransferTitle}</span>
+        <p class="muted" style="margin:0; font-size:0.88rem;">{AR.indexTransferHint}</p>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; margin-block-start:0.25rem;">
+          <button
+            onclick={async () => {
+              transferStatus = await onExportIndex();
+            }}
+          >
+            {AR.exportIndex}
+          </button>
+          <button
+            onclick={async () => {
+              transferStatus = await onImportIndex();
+            }}
+          >
+            {AR.importIndex}
+          </button>
+        </div>
+        {#if transferStatus}
+          <div class="banner-warn">{transferStatus}</div>
+        {/if}
+      </div>
 
       <div style="border-block-start:1px solid var(--border); padding-block-start:1rem;">
         {#if !confirmingClear}

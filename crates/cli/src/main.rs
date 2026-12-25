@@ -97,6 +97,20 @@ enum Commands {
         #[arg(long)]
         db: Option<PathBuf>,
     },
+    /// Export extracted index (content-hash keyed) into a portable .bahithidx file for another PC.
+    ExportIndex {
+        output: PathBuf,
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
+    /// Import a .bahithidx file (or another bahith.db) so moved folders skip re-OCR.
+    ImportIndex {
+        input: PathBuf,
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
 }
 
 fn default_db_path() -> PathBuf {
@@ -280,6 +294,25 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
                 database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?;
             let failed = database.list_failed_files(folder_id)?;
             println!("{}", serde_json::to_string_pretty(&failed)?);
+        }
+        Commands::ExportIndex { output, dir, db } => {
+            let db_path = db.unwrap_or_else(default_db_path);
+            let database = Database::open(&db_path)?;
+            let folder_id = match dir {
+                Some(d) => {
+                    let canon = std::fs::canonicalize(&d).unwrap_or(d);
+                    Some(database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?)
+                }
+                None => None,
+            };
+            let stats = database.export_index_bundle(folder_id, &output)?;
+            println!("{}", serde_json::to_string_pretty(&stats)?);
+        }
+        Commands::ImportIndex { input, db } => {
+            let db_path = db.unwrap_or_else(default_db_path);
+            let mut database = Database::open(&db_path)?;
+            let stats = database.import_index_bundle(&input)?;
+            println!("{}", serde_json::to_string_pretty(&stats)?);
         }
     }
     Ok(())

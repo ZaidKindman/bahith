@@ -9,6 +9,13 @@ export const AR = {
   lastScan: "آخر فحص: {date}",
   neverScanned: "لم يُفحص بعد",
   removeFolder: "إزالة",
+  relocateFolder: "تحديد موقع جديد",
+  exportIndex: "تصدير الفهرس",
+  importIndex: "استيراد فهرس",
+  indexTransferTitle: "نقل الفهرس إلى جهاز أو قرص آخر",
+  indexTransferHint: "صدّر الفهرس كملف مستقل واستورده على جهاز آخر لتجنّب إعادة التعرف الضوئي (OCR) عند نقل المجلدات.",
+  exportIndexDone: "تم تصدير الفهرس بنجاح: {n} مستند ({pages} صفحة).",
+  importIndexDone: "تم استيراد {n} مستند جديد ({skipped} موجود مسبقاً). يمكنك الآن اختيار المجلد دون إعادة القراءة الضوئية.",
 
   changeFolder: "تغيير المجلد",
   settings: "الإعدادات",

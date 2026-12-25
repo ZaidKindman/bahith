@@ -1,6 +1,6 @@
 pub mod portable;
 
-use bahith_core::db::{Database, FailedFileRecord, FolderRecord, NewPage};
+use bahith_core::db::{Database, FailedFileRecord, FolderRecord, IndexTransferStats, NewPage};
 use bahith_core::error::CoreError;
 use bahith_core::export::{ExportOptions, ExportSummary, export_files as core_export_files};
 use bahith_core::extract::{ExtractOptions, extract_file_to_vec};
@@ -228,6 +228,86 @@ async fn remove_folder(folder_id: i64, state: State<'_, AppState>) -> Result<(),
         state.log_error("remove_folder", &e.to_string());
         "io_error".to_string()
     })
+}
+
+#[tauri::command]
+async fn relocate_folder(
+    folder_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<FolderRecord>, String> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path_buf = file_path
+        .into_path()
+        .map_err(|_| "folder_missing".to_string())?;
+    if !path_buf.exists() || !path_buf.is_dir() {
+        return Err("folder_missing".to_string());
+    }
+    let canon = std::fs::canonicalize(&path_buf).unwrap_or(path_buf);
+    let rel_app = compute_path_rel_app(&canon);
+    let mut db = state.open_db()?;
+    let rec = db
+        .relocate_folder(folder_id, &canon.to_string_lossy(), rel_app.as_deref())
+        .map_err(|e| {
+            state.log_error("relocate_folder", &e.to_string());
+            "io_error".to_string()
+        })?;
+    Ok(Some(rec))
+}
+
+#[tauri::command]
+async fn export_index(
+    folder_id: Option<i64>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<IndexTransferStats>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Bahith Index", &["bahithidx"])
+        .set_file_name("bahith-index.bahithidx")
+        .blocking_save_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let dest = file_path.into_path().map_err(|_| "io_error".to_string())?;
+    let db_path = state.db_path.clone();
+    let stats = tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        db.export_index_bundle(folder_id, &dest)
+            .map_err(|_| "io_error".to_string())
+    })
+    .await
+    .map_err(|_| "io_error".to_string())??;
+    Ok(Some(stats))
+}
+
+#[tauri::command]
+async fn import_index(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<IndexTransferStats>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Bahith Index", &["bahithidx", "db"])
+        .blocking_pick_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let src = file_path.into_path().map_err(|_| "io_error".to_string())?;
+    let db_path = state.db_path.clone();
+    let stats = tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        db.import_index_bundle(&src)
+            .map_err(|_| "corrupt".to_string())
+    })
+    .await
+    .map_err(|_| "corrupt".to_string())??;
+    Ok(Some(stats))
 }
 
 #[tauri::command]
@@ -705,6 +785,9 @@ pub fn run() {
             add_folder,
             list_folders,
             remove_folder,
+            relocate_folder,
+            export_index,
+            import_index,
             start_indexing,
             pause_indexing,
             resume_indexing,

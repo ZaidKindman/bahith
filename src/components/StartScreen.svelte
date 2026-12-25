@@ -6,14 +6,20 @@
     folders,
     onChooseFolder,
     onOpenFolder,
+    onRelocateFolder,
     onRemoveFolder,
+    onImportIndex,
     onOpenSettings,
+    statusMessage,
   }: {
     folders: FolderRecord[];
     onChooseFolder: () => void;
     onOpenFolder: (folder: FolderRecord) => void;
+    onRelocateFolder: (folderId: number) => void;
     onRemoveFolder: (folderId: number) => void;
+    onImportIndex: () => void;
     onOpenSettings: () => void;
+    statusMessage: string | null;
   } = $props();
 
   let dragging = $state(false);
@@ -26,8 +32,15 @@
         <h1 style="margin:0; font-size:1.8rem;">{AR.appName}</h1>
         <p class="muted" style="margin:0.2rem 0 0;">{AR.appSubtitle}</p>
       </div>
-      <button onclick={onOpenSettings}>{AR.settings}</button>
+      <div style="display:flex; gap:0.5rem;">
+        <button onclick={onImportIndex}>{AR.importIndex}</button>
+        <button onclick={onOpenSettings}>{AR.settings}</button>
+      </div>
     </div>
+
+    {#if statusMessage}
+      <div class="banner-warn">{statusMessage}</div>
+    {/if}
 
     <div
       class="drop-zone"
@@ -67,7 +80,10 @@
                   {fmt(AR.filesCount, { n: f.file_count })} · {fmt(AR.lastScan, { date: formatDateAr(f.last_scan_at) })}
                 </div>
               </button>
-              <button class="ghost small" onclick={() => onRemoveFolder(f.id)}>{AR.removeFolder}</button>
+              <div style="display:flex; gap:0.25rem; flex-shrink:0;">
+                <button class="ghost small" onclick={() => onRelocateFolder(f.id)}>{AR.relocateFolder}</button>
+                <button class="ghost small" onclick={() => onRemoveFolder(f.id)}>{AR.removeFolder}</button>
+              </div>
             </li>
           {/each}
         </ul>

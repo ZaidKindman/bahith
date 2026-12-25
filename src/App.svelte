@@ -35,6 +35,7 @@
   });
   let dataLocation = $state<DataLocationInfo | null>(null);
   let bannerError = $state<string | null>(null);
+  let startStatus = $state<string | null>(null);
 
   // Indexing state
   let indexing = $state(false);
@@ -234,6 +235,49 @@
     folders = await api.listFolders();
   }
 
+  async function relocateFolder(folderId: number) {
+    bannerError = null;
+    try {
+      const updated = await api.relocateFolder(folderId);
+      if (updated) {
+        folders = await api.listFolders();
+        await activateFolder(updated);
+      }
+    } catch (e: any) {
+      bannerError = errorReason(String(e));
+    }
+  }
+
+  async function handleExportIndex(): Promise<string | null> {
+    try {
+      const stats = await api.exportIndex(activeFolder ? activeFolder.id : null);
+      if (!stats) return null;
+      return fmt(AR.exportIndexDone, {
+        n: stats.documents_transferred,
+        pages: stats.pages_transferred,
+      });
+    } catch (e: any) {
+      return errorReason(String(e));
+    }
+  }
+
+  async function handleImportIndex(): Promise<string | null> {
+    try {
+      const stats = await api.importIndex();
+      if (!stats) return null;
+      const msg = fmt(AR.importIndexDone, {
+        n: stats.documents_transferred,
+        skipped: stats.documents_skipped,
+      });
+      startStatus = msg;
+      return msg;
+    } catch (e: any) {
+      const msg = errorReason(String(e));
+      startStatus = msg;
+      return msg;
+    }
+  }
+
   function computeModifiedAfterNs(): number | null {
     if (!dateFilter) return null;
     const nowMs = Date.now();
@@ -378,8 +422,13 @@
     {folders}
     onChooseFolder={chooseFolder}
     onOpenFolder={activateFolder}
+    onRelocateFolder={relocateFolder}
     onRemoveFolder={removeFolder}
+    onImportIndex={() => {
+      void handleImportIndex();
+    }}
     onOpenSettings={() => (showSettings = true)}
+    statusMessage={startStatus}
   />
 {:else}
   <div class="shell">
@@ -408,7 +457,14 @@
     {#if bannerError}
       <div class="banner-error" role="alert">
         <span>{bannerError}</span>
-        <button class="ghost small" onclick={() => (bannerError = null)}>{AR.close}</button>
+        <div style="display:flex; gap:0.4rem;">
+          {#if bannerError === AR.folderMissing && activeFolder}
+            <button class="small" onclick={() => activeFolder && relocateFolder(activeFolder.id)}>
+              {AR.relocateFolder}
+            </button>
+          {/if}
+          <button class="ghost small" onclick={() => (bannerError = null)}>{AR.close}</button>
+        </div>
       </div>
     {/if}
 
@@ -718,6 +774,8 @@
     {dataLocation}
     onSave={handleSaveSettings}
     onOpenDataLocation={() => api.openDataLocation()}
+    onExportIndex={handleExportIndex}
+    onImportIndex={handleImportIndex}
     onClearIndex={async () => {
       await api.clearIndex();
       hits = [];

@@ -9,6 +9,7 @@ import type {
   FailedFileRecord,
   FolderRecord,
   IndexDonePayload,
+  IndexTransferStats,
   QueryMode,
   ScanProgressPayload,
   SearchResponse,
@@ -20,6 +21,9 @@ export const api = {
   addFolder: (path: string) => invoke<FolderRecord>("add_folder", { path }),
   listFolders: () => invoke<FolderRecord[]>("list_folders"),
   removeFolder: (folderId: number) => invoke<void>("remove_folder", { folderId }),
+  relocateFolder: (folderId: number) => invoke<FolderRecord | null>("relocate_folder", { folderId }),
+  exportIndex: (folderId: number | null) => invoke<IndexTransferStats | null>("export_index", { folderId }),
+  importIndex: () => invoke<IndexTransferStats | null>("import_index"),
 
   startIndexing: (folderId: number) => invoke<void>("start_indexing", { folderId }),
   pauseIndexing: () => invoke<void>("pause_indexing"),
