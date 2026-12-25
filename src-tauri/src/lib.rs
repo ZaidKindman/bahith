@@ -1,9 +1,17 @@
 pub mod portable;
 
-use bahith_core::db::{Database, FailedFileRecord, FolderRecord, IndexTransferStats, NewPage};
+use bahith_core::db::{
+    CompactStats, Database, DuplicateGroup, FailedFileRecord, FolderRecord, IndexTransferStats,
+    NewPage,
+};
 use bahith_core::error::CoreError;
-use bahith_core::export::{ExportOptions, ExportSummary, export_files as core_export_files};
-use bahith_core::extract::{ExtractOptions, extract_file_to_vec};
+use bahith_core::export::{
+    ExportOptions, ExportSummary, export_files as core_export_files,
+    export_results_csv as core_export_csv,
+};
+use bahith_core::extract::image_ext::render_image_preview_png_bytes;
+use bahith_core::extract::pdf::render_pdf_page_png_bytes;
+use bahith_core::extract::{ExtractOptions, extract_file_to_vec, is_supported_extension};
 use bahith_core::indexer::{IndexConfig, IndexControl, IndexEvent, index_folder_with_workers};
 use bahith_core::normalize::normalize;
 use bahith_core::ocr::{OcrQuality, TesseractOcrEngine};
@@ -12,6 +20,8 @@ use bahith_core::search::{
     QueryMode, SearchQuery, SearchResponse, SnippetSegment, SortBy, highlight_full_text,
     search_folder,
 };
+use base64::Engine as _;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use portable::{
     DataLocationInfo, compute_path_rel_app, resolve_data_location, resolve_saved_folder_path,
 };
@@ -20,10 +30,15 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -32,6 +47,8 @@ pub struct AppSettings {
     pub exact_letters: bool,
     #[serde(default)]
     pub low_end_mode: bool,
+    #[serde(default = "default_true")]
+    pub auto_watch: bool,
     pub excluded_subfolders: Vec<String>,
     pub worker_count: usize,
     pub theme: String,
@@ -44,10 +61,22 @@ impl Default for AppSettings {
             always_ocr_pdf: false,
             exact_letters: false,
             low_end_mode: false,
+            auto_watch: true,
             excluded_subfolders: Vec::new(),
             worker_count: IndexConfig::default_worker_count(),
             theme: "system".to_string(),
         }
+    }
+}
+
+struct ActiveWatcher {
+    _watcher: RecommendedWatcher,
+    stop_flag: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveWatcher {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
     }
 }
 
@@ -56,7 +85,9 @@ pub struct AppState {
     pub data_location: DataLocationInfo,
     pub resource_dir: Option<PathBuf>,
     pub index_control: Mutex<Option<Arc<IndexControl>>>,
+    pub indexing_active: Arc<AtomicBool>,
     pub export_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    watcher: Mutex<Option<ActiveWatcher>>,
 }
 
 impl AppState {
@@ -98,16 +129,247 @@ impl AppState {
     fn tessdata_dir(&self) -> Option<PathBuf> {
         self.resource_dir.as_ref().map(|r| r.join("tessdata"))
     }
+
+    fn start_indexing_for_folder(&self, folder_id: i64, app: AppHandle) -> Result<(), String> {
+        if let Ok(mut guard) = self.index_control.lock()
+            && let Some(prev) = guard.take()
+        {
+            prev.cancel();
+        }
+
+        let db = self.open_db()?;
+        let folder = db
+            .get_folder(folder_id)
+            .map_err(|_| "io_error".to_string())?
+            .ok_or_else(|| "folder_missing".to_string())?;
+        let root = resolve_saved_folder_path(&folder.path, folder.path_rel_app.as_deref());
+        if !root.exists() || !root.is_dir() {
+            return Err("folder_missing".to_string());
+        }
+
+        let settings = self.load_settings(&db);
+        let ctrl = IndexControl::new();
+        if let Ok(mut guard) = self.index_control.lock() {
+            *guard = Some(Arc::clone(&ctrl));
+        }
+
+        let db_path = self.db_path.clone();
+        let data_dir = PathBuf::from(&self.data_location.data_dir);
+        let pdfium_dir = self.pdfium_dir();
+        let tessdata_dir = self.tessdata_dir();
+        let worker_exe = std::env::current_exe().map_err(|_| "io_error".to_string())?;
+        let indexing_active = Arc::clone(&self.indexing_active);
+        indexing_active.store(true, Ordering::SeqCst);
+
+        std::thread::spawn(move || {
+            let mut db = match Database::open(&db_path) {
+                Ok(d) => d,
+                Err(_) => {
+                    indexing_active.store(false, Ordering::SeqCst);
+                    return;
+                }
+            };
+            let cfg = IndexConfig {
+                worker_exe,
+                worker_count: settings.worker_count.clamp(1, 8),
+                page_timeout_secs: 60,
+                ocr_quality: settings.ocr_quality,
+                always_ocr_pdf: settings.always_ocr_pdf,
+                low_end_mode: settings.low_end_mode,
+                pdfium_dir,
+                tessdata_dir,
+                scan_options: ScanOptions {
+                    excluded_subfolders: settings.excluded_subfolders,
+                    app_data_dir: Some(data_dir),
+                },
+            };
+
+            let res =
+                index_folder_with_workers(&mut db, folder_id, &root, &cfg, ctrl, |ev| match ev {
+                    IndexEvent::ScanProgress {
+                        done,
+                        total,
+                        current_file,
+                    } => {
+                        let _ = app.emit(
+                            "scan_progress",
+                            ScanProgressPayload {
+                                folder_id,
+                                done,
+                                total,
+                                current_file,
+                            },
+                        );
+                    }
+                    IndexEvent::FileIndexed { file_id, rel_path } => {
+                        let _ = app.emit(
+                            "file_indexed",
+                            FileEventPayload {
+                                folder_id,
+                                file_id,
+                                rel_path,
+                                error_code: None,
+                            },
+                        );
+                    }
+                    IndexEvent::FileFailed {
+                        file_id,
+                        rel_path,
+                        error_code,
+                    } => {
+                        let _ = app.emit(
+                            "file_failed",
+                            FileEventPayload {
+                                folder_id,
+                                file_id,
+                                rel_path,
+                                error_code: Some(error_code),
+                            },
+                        );
+                    }
+                    IndexEvent::IndexDone { stats, cancelled } => {
+                        let _ = app.emit(
+                            "index_done",
+                            IndexDonePayload {
+                                folder_id,
+                                extracted: stats.extracted,
+                                skipped_unchanged: stats.skipped_unchanged,
+                                reused_by_hash: stats.reused_by_hash,
+                                failed: stats.failed,
+                                cancelled,
+                            },
+                        );
+                    }
+                });
+
+            if let Err(CoreError::FolderMissing(_)) = res {
+                let _ = app.emit(
+                    "index_done",
+                    IndexDonePayload {
+                        folder_id,
+                        extracted: 0,
+                        skipped_unchanged: 0,
+                        reused_by_hash: 0,
+                        failed: 0,
+                        cancelled: true,
+                    },
+                );
+            }
+            indexing_active.store(false, Ordering::SeqCst);
+        });
+
+        Ok(())
+    }
+
+    fn update_watcher(&self, folder_id: Option<i64>, app: AppHandle) {
+        if let Ok(mut guard) = self.watcher.lock() {
+            *guard = None;
+        }
+        let Some(fid) = folder_id else {
+            return;
+        };
+        let Ok(db) = self.open_db() else {
+            return;
+        };
+        let settings = self.load_settings(&db);
+        if !settings.auto_watch {
+            return;
+        }
+        let Ok(Some(folder)) = db.get_folder(fid) else {
+            return;
+        };
+        let root = resolve_saved_folder_path(&folder.path, folder.path_rel_app.as_deref());
+        if !root.is_dir() {
+            return;
+        }
+
+        let (tx, rx) = mpsc::channel::<()>();
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_cb = Arc::clone(&stop_flag);
+
+        let Ok(mut watcher) =
+            notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+                if stop_cb.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Ok(ev) = res else {
+                    return;
+                };
+                if !matches!(
+                    ev.kind,
+                    EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+                ) {
+                    return;
+                }
+                let relevant = ev.paths.iter().any(|p| {
+                    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    if name.starts_with('.') || name.starts_with("~$") {
+                        return false;
+                    }
+                    if p.is_dir() {
+                        return true;
+                    }
+                    p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(is_supported_extension)
+                });
+                if relevant {
+                    let _ = tx.send(());
+                }
+            })
+        else {
+            return;
+        };
+
+        if watcher.watch(&root, RecursiveMode::Recursive).is_err() {
+            return;
+        }
+
+        let stop_thread = Arc::clone(&stop_flag);
+        let indexing_active = Arc::clone(&self.indexing_active);
+        std::thread::spawn(move || {
+            let debounce = Duration::from_millis(2500);
+            let mut dirty_since: Option<Instant> = None;
+
+            while !stop_thread.load(Ordering::SeqCst) {
+                match rx.recv_timeout(Duration::from_millis(500)) {
+                    Ok(()) => {
+                        dirty_since = Some(Instant::now());
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(since) = dirty_since
+                            && since.elapsed() >= debounce
+                            && !indexing_active.load(Ordering::SeqCst)
+                        {
+                            dirty_since = None;
+                            let state = app.state::<AppState>();
+                            let _ = state.start_indexing_for_folder(fid, app.clone());
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+
+        if let Ok(mut guard) = self.watcher.lock() {
+            *guard = Some(ActiveWatcher {
+                _watcher: watcher,
+                stop_flag,
+            });
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchReq {
-    pub folder_id: i64,
+    pub folder_id: Option<i64>,
     pub query: String,
     pub mode: QueryMode,
     pub search_filenames: bool,
     pub exact_letters: bool,
+    #[serde(default)]
+    pub only_low_confidence: bool,
     pub file_types: Vec<String>,
     pub subfolder: Option<String>,
     pub modified_after_ns: Option<i64>,
@@ -130,6 +392,7 @@ pub struct DocumentTextResponse {
     pub file_id: i64,
     pub file_name: String,
     pub rel_path: String,
+    pub ext: String,
     pub pages: Vec<DocumentPageView>,
 }
 
@@ -262,6 +525,16 @@ async fn relocate_folder(
 }
 
 #[tauri::command]
+async fn watch_folder(
+    folder_id: Option<i64>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.update_watcher(folder_id, app);
+    Ok(())
+}
+
+#[tauri::command]
 async fn export_index(
     folder_id: Option<i64>,
     app: AppHandle,
@@ -319,128 +592,8 @@ async fn start_indexing(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    // Cancel any previous run
-    if let Ok(mut guard) = state.index_control.lock()
-        && let Some(prev) = guard.take()
-    {
-        prev.cancel();
-    }
-
-    let db = state.open_db()?;
-    let folder = db
-        .get_folder(folder_id)
-        .map_err(|_| "io_error".to_string())?
-        .ok_or_else(|| "folder_missing".to_string())?;
-    let root = resolve_saved_folder_path(&folder.path, folder.path_rel_app.as_deref());
-    if !root.exists() || !root.is_dir() {
-        return Err("folder_missing".to_string());
-    }
-
-    let settings = state.load_settings(&db);
-    let ctrl = IndexControl::new();
-    if let Ok(mut guard) = state.index_control.lock() {
-        *guard = Some(Arc::clone(&ctrl));
-    }
-
-    let db_path = state.db_path.clone();
-    let data_dir = PathBuf::from(&state.data_location.data_dir);
-    let pdfium_dir = state.pdfium_dir();
-    let tessdata_dir = state.tessdata_dir();
-    let worker_exe = std::env::current_exe().map_err(|_| "io_error".to_string())?;
-
-    std::thread::spawn(move || {
-        let mut db = match Database::open(&db_path) {
-            Ok(d) => d,
-            Err(_) => return,
-        };
-        let cfg = IndexConfig {
-            worker_exe,
-            worker_count: settings.worker_count.clamp(1, 8),
-            page_timeout_secs: 60,
-            ocr_quality: settings.ocr_quality,
-            always_ocr_pdf: settings.always_ocr_pdf,
-            low_end_mode: settings.low_end_mode,
-            pdfium_dir,
-            tessdata_dir,
-            scan_options: ScanOptions {
-                excluded_subfolders: settings.excluded_subfolders,
-                app_data_dir: Some(data_dir),
-            },
-        };
-
-        let res = index_folder_with_workers(&mut db, folder_id, &root, &cfg, ctrl, |ev| match ev {
-            IndexEvent::ScanProgress {
-                done,
-                total,
-                current_file,
-            } => {
-                let _ = app.emit(
-                    "scan_progress",
-                    ScanProgressPayload {
-                        folder_id,
-                        done,
-                        total,
-                        current_file,
-                    },
-                );
-            }
-            IndexEvent::FileIndexed { file_id, rel_path } => {
-                let _ = app.emit(
-                    "file_indexed",
-                    FileEventPayload {
-                        folder_id,
-                        file_id,
-                        rel_path,
-                        error_code: None,
-                    },
-                );
-            }
-            IndexEvent::FileFailed {
-                file_id,
-                rel_path,
-                error_code,
-            } => {
-                let _ = app.emit(
-                    "file_failed",
-                    FileEventPayload {
-                        folder_id,
-                        file_id,
-                        rel_path,
-                        error_code: Some(error_code),
-                    },
-                );
-            }
-            IndexEvent::IndexDone { stats, cancelled } => {
-                let _ = app.emit(
-                    "index_done",
-                    IndexDonePayload {
-                        folder_id,
-                        extracted: stats.extracted,
-                        skipped_unchanged: stats.skipped_unchanged,
-                        reused_by_hash: stats.reused_by_hash,
-                        failed: stats.failed,
-                        cancelled,
-                    },
-                );
-            }
-        });
-
-        if let Err(CoreError::FolderMissing(_)) = res {
-            let _ = app.emit(
-                "index_done",
-                IndexDonePayload {
-                    folder_id,
-                    extracted: 0,
-                    skipped_unchanged: 0,
-                    reused_by_hash: 0,
-                    failed: 0,
-                    cancelled: true,
-                },
-            );
-        }
-    });
-
-    Ok(())
+    state.update_watcher(Some(folder_id), app.clone());
+    state.start_indexing_for_folder(folder_id, app)
 }
 
 #[tauri::command]
@@ -492,6 +645,9 @@ async fn search(req: SearchReq, state: State<'_, AppState>) -> Result<SearchResp
     let db_path = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        if !req.query.trim().is_empty() {
+            let _ = db.record_search_history(&req.query);
+        }
         search_folder(
             &db,
             &SearchQuery {
@@ -500,6 +656,7 @@ async fn search(req: SearchReq, state: State<'_, AppState>) -> Result<SearchResp
                 mode: req.mode,
                 search_filenames: req.search_filenames,
                 exact_letters: req.exact_letters,
+                only_low_confidence: req.only_low_confidence,
                 file_types: req.file_types,
                 subfolder: req.subfolder,
                 modified_after_ns: req.modified_after_ns,
@@ -513,6 +670,51 @@ async fn search(req: SearchReq, state: State<'_, AppState>) -> Result<SearchResp
     })
     .await
     .map_err(|_| "corrupt".to_string())?
+}
+
+#[tauri::command]
+async fn export_results_csv(
+    req: SearchReq,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<usize>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("CSV Table", &["csv"])
+        .set_file_name("bahith-results.csv")
+        .blocking_save_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let dest = file_path.into_path().map_err(|_| "io_error".to_string())?;
+    let db_path = state.db_path.clone();
+    let count = tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        let resp = search_folder(
+            &db,
+            &SearchQuery {
+                folder_id: req.folder_id,
+                query: req.query,
+                mode: req.mode,
+                search_filenames: req.search_filenames,
+                exact_letters: req.exact_letters,
+                only_low_confidence: req.only_low_confidence,
+                file_types: req.file_types,
+                subfolder: req.subfolder,
+                modified_after_ns: req.modified_after_ns,
+                modified_before_ns: req.modified_before_ns,
+                sort: req.sort,
+                limit: 100_000,
+                offset: 0,
+            },
+        )
+        .map_err(|_| "corrupt".to_string())?;
+        core_export_csv(&resp.hits, &dest).map_err(|_| "io_error".to_string())
+    })
+    .await
+    .map_err(|_| "io_error".to_string())??;
+    Ok(Some(count))
 }
 
 #[tauri::command]
@@ -549,11 +751,88 @@ async fn get_document_text(
             file_id: file.id,
             file_name: file.file_name,
             rel_path: file.rel_path,
+            ext: file.ext,
             pages: views,
         })
     })
     .await
     .map_err(|_| "corrupt".to_string())?
+}
+
+#[tauri::command]
+async fn get_page_preview_image(
+    file_id: i64,
+    page_no: i64,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let db_path = state.db_path.clone();
+    let pdfium_dir = state.pdfium_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        let file = db
+            .get_file(file_id)
+            .map_err(|_| "io_error".to_string())?
+            .ok_or_else(|| "io_error".to_string())?;
+        let (abs_path, _) = resolve_file_abs_path(&db, file_id)?;
+        if !abs_path.exists() {
+            return Err("io_error".to_string());
+        }
+        let png_bytes = match file.ext.as_str() {
+            "pdf" => {
+                render_pdf_page_png_bytes(&abs_path, page_no.max(1), 1200, pdfium_dir.as_deref())
+                    .map_err(|_| "corrupt".to_string())?
+            }
+            "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
+                render_image_preview_png_bytes(&abs_path, 1200)
+                    .map_err(|_| "corrupt".to_string())?
+            }
+            _ => return Err("unsupported".to_string()),
+        };
+        let b64 = base64::engine::general_purpose::STANDARD.encode(png_bytes);
+        Ok(format!("data:image/png;base64,{b64}"))
+    })
+    .await
+    .map_err(|_| "corrupt".to_string())?
+}
+
+#[tauri::command]
+async fn list_duplicates(
+    folder_id: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<Vec<DuplicateGroup>, String> {
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        db.list_duplicate_groups(folder_id)
+            .map_err(|_| "io_error".to_string())
+    })
+    .await
+    .map_err(|_| "io_error".to_string())?
+}
+
+#[tauri::command]
+async fn compact_index(state: State<'_, AppState>) -> Result<CompactStats, String> {
+    let db_path = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        db.compact_index(Some(&db_path))
+            .map_err(|_| "io_error".to_string())
+    })
+    .await
+    .map_err(|_| "io_error".to_string())?
+}
+
+#[tauri::command]
+async fn get_search_history(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let db = state.open_db()?;
+    db.get_search_history().map_err(|_| "io_error".to_string())
+}
+
+#[tauri::command]
+async fn clear_search_history(state: State<'_, AppState>) -> Result<(), String> {
+    let db = state.open_db()?;
+    db.clear_search_history()
+        .map_err(|_| "io_error".to_string())
 }
 
 #[tauri::command]
@@ -649,7 +928,7 @@ async fn choose_export_destination(app: AppHandle) -> Result<Option<String>, Str
 
 #[tauri::command]
 async fn export_files(
-    folder_id: i64,
+    folder_id: Option<i64>,
     file_ids: Vec<i64>,
     destination: String,
     keep_structure: bool,
@@ -677,7 +956,6 @@ async fn export_files(
     .await
     .map_err(|_| "io_error".to_string())??;
 
-    // If destination is inside the indexed folder, automatically add it to excluded subfolders
     if let Some(ref rel) = summary.excluded_rel_path {
         let db = state.open_db()?;
         let mut settings = state.load_settings(&db);
@@ -748,9 +1026,17 @@ async fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String>
 }
 
 #[tauri::command]
-async fn set_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<(), String> {
+async fn set_settings(
+    settings: AppSettings,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let db = state.open_db()?;
-    state.save_settings(&db, &settings)
+    state.save_settings(&db, &settings)?;
+    if !settings.auto_watch {
+        state.update_watcher(None, app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -788,14 +1074,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
             let resource_dir = app.path().resource_dir().ok();
-            // Ensure database is initialized on startup
             let _ = Database::open(&db_path);
             app.manage(AppState {
                 db_path,
                 data_location,
                 resource_dir,
                 index_control: Mutex::new(None),
+                indexing_active: Arc::new(AtomicBool::new(false)),
                 export_cancel: Mutex::new(None),
+                watcher: Mutex::new(None),
             });
             Ok(())
         })
@@ -805,6 +1092,7 @@ pub fn run() {
             list_folders,
             remove_folder,
             relocate_folder,
+            watch_folder,
             export_index,
             import_index,
             start_indexing,
@@ -813,7 +1101,13 @@ pub fn run() {
             cancel_indexing,
             skip_current_file,
             search,
+            export_results_csv,
             get_document_text,
+            get_page_preview_image,
+            list_duplicates,
+            compact_index,
+            get_search_history,
+            clear_search_history,
             open_file,
             reveal_file,
             reocr_file,

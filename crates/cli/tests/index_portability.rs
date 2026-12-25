@@ -163,11 +163,12 @@ fn moving_folder_to_new_location_or_another_pc_never_reocrs() {
         let resp = search_folder(
             &db2,
             &SearchQuery {
-                folder_id: folder2_id,
+                folder_id: Some(folder2_id),
                 query: query.to_string(),
                 mode: QueryMode::Phrase,
                 search_filenames: false,
                 exact_letters: false,
+                only_low_confidence: false,
                 file_types: vec![],
                 subfolder: None,
                 modified_after_ns: None,

@@ -43,6 +43,11 @@ export const AR = {
   sortDate: "التاريخ",
 
   searchFilenames: "البحث في أسماء الملفات",
+  searchAllFolders: "البحث في كل المجلدات",
+  onlyLowConfidence: "قراءة ضوئية ضعيفة فقط",
+  searchExcludeHint: "تلميح: لاستثناء كلمة ضع علامة - قبلها (مثال: فاتورة -مسودة)",
+  recentSearches: "أحدث عمليات البحث:",
+  clearHistory: "مسح السجل",
   subfolderPlaceholder: "تصفية بمجلد فرعي...",
 
   indexing: "جارٍ قراءة الملفات: {done} من {total}",
@@ -66,6 +71,11 @@ export const AR = {
   reocrFile: "إعادة قراءة بالتعرف الضوئي",
   showPreview: "عرض المعاينة",
   hidePreview: "إخفاء المعاينة",
+  previewText: "النص",
+  previewImage: "الصورة الأصلية",
+  previewBoth: "نص + صورة",
+  loadingImage: "جارٍ تحميل صورة الصفحة...",
+  previewImageError: "تعذر عرض صورة الصفحة.",
   previewEmpty: "اختر ملفاً من النتائج لمعاينة النص المستخرج.",
   nextMatch: "التطابق التالي",
   prevMatch: "التطابق السابق",
@@ -74,6 +84,14 @@ export const AR = {
 
   copySelected: "نسخ المحدد إلى مجلد",
   copyAll: "نسخ كل النتائج إلى مجلد",
+  exportCsv: "تصدير جدول (CSV)",
+  exportCsvDone: "تم تصدير {n} نتيجة إلى ملف الجدول بنجاح.",
+
+  duplicates: "الملفات المكررة",
+  duplicatesEmpty: "لا توجد ملفات متطابقة المحتوى.",
+  duplicatesSummary: "عدد المجموعات المكررة: {groups} · المساحة المكررة: {size}",
+  duplicatesReadOnlyNote: "للقراءة فقط — لا يقوم باحث بحذف ملفاتك الأصلية؛ يمكنك إظهار أي ملف في مجلده لإدارته يدوياً.",
+  copiesCount: "{n} نسخ",
 
   unreadable: "ملفات تعذرت قراءتها",
   unreadableEmpty: "تمت قراءة جميع الملفات بنجاح.",
@@ -101,6 +119,9 @@ export const AR = {
   reindexNow: "إعادة الفهرسة الآن",
   alwaysOcrPdf: "استخدام التعرف الضوئي دائماً لملفات PDF",
   exactLetters: "مطابقة دقيقة للحروف (الهمزات والتاء المربوطة)",
+  autoWatch: "تحديث الفهرس تلقائياً عند إضافة أو تعديل الملفات",
+  compactIndex: "تنظيف وضغط الفهرس",
+  compactDone: "تم تنظيف {files} ملف محذوف و{docs} مستند قديم (الحجم: {before} ← {after}).",
   lowEndMode: "وضع الأجهزة الضعيفة (استهلاك أقل للذاكرة والمعالج)",
   lowEndModeHint: "يعمل بمعالج واحد وبأولوية منخفضة مع نموذج OCR أسرع ودقة مسح 150 DPI لتقليل استهلاك الذاكرة والحفاظ على سلاسة الجهاز. قد تنخفض دقة التعرف الضوئي قليلاً مع الصفحات الضعيفة أو المائلة.",
   lowEndModeActiveWorkerNote: "مضبوط تلقائياً على 1 أثناء تفعيل وضع الأجهزة الضعيفة.",
@@ -175,4 +196,11 @@ export function formatDateAr(unixSecs: number | null | undefined): string {
   } catch {
     return new Date(unixSecs * 1000).toLocaleDateString();
   }
+}
+
+export function formatBytesAr(bytes: number): string {
+  if (bytes < 1024) return `${bytes} بايت`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ك.ب`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} م.ب`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ج.ب`;
 }

@@ -77,11 +77,12 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
         let resp = search_folder(
             &db,
             &SearchQuery {
-                folder_id,
+                folder_id: Some(folder_id),
                 query: query_str.to_string(),
                 mode: QueryMode::Phrase,
                 search_filenames: true,
                 exact_letters: false,
+                only_low_confidence: false,
                 file_types: vec![],
                 subfolder: None,
                 modified_after_ns: None,
@@ -104,11 +105,12 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
     let digit_resp = search_folder(
         &db,
         &SearchQuery {
-            folder_id,
+            folder_id: Some(folder_id),
             query: "ارشيف المستودع المركزي لعام 2026".to_string(),
             mode: QueryMode::Phrase,
             search_filenames: false,
             exact_letters: false,
+            only_low_confidence: false,
             file_types: vec![],
             subfolder: None,
             modified_after_ns: None,
@@ -130,11 +132,12 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
     let exact_hit = search_folder(
         &db,
         &SearchQuery {
-            folder_id,
+            folder_id: Some(folder_id),
             query: "أرشيف".to_string(),
             mode: QueryMode::Phrase,
             search_filenames: false,
             exact_letters: true,
+            only_low_confidence: false,
             file_types: vec![],
             subfolder: None,
             modified_after_ns: None,
@@ -150,11 +153,12 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
     let exact_miss = search_folder(
         &db,
         &SearchQuery {
-            folder_id,
+            folder_id: Some(folder_id),
             query: "ارشيف".to_string(),
             mode: QueryMode::Phrase,
             search_filenames: false,
             exact_letters: true,
+            only_low_confidence: false,
             file_types: vec![],
             subfolder: None,
             modified_after_ns: None,
@@ -176,11 +180,12 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
     let img_only = search_folder(
         &db,
         &SearchQuery {
-            folder_id,
+            folder_id: Some(folder_id),
             query: "المستودع".to_string(),
             mode: QueryMode::Phrase,
             search_filenames: false,
             exact_letters: false,
+            only_low_confidence: false,
             file_types: vec!["images".to_string()],
             subfolder: None,
             modified_after_ns: None,
@@ -201,11 +206,12 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
     let sub_only = search_folder(
         &db,
         &SearchQuery {
-            folder_id,
+            folder_id: Some(folder_id),
             query: "المستودع".to_string(),
             mode: QueryMode::Phrase,
             search_filenames: false,
             exact_letters: false,
+            only_low_confidence: false,
             file_types: vec![],
             subfolder: Some("تقارير_٢٠٢٦".to_string()),
             modified_after_ns: None,
@@ -225,7 +231,7 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
     let s1 = export_files(
         &db,
         &ExportOptions {
-            folder_id,
+            folder_id: Some(folder_id),
             file_ids: file_ids.clone(),
             destination: export_dir.path().to_path_buf(),
             keep_structure: false,
@@ -240,7 +246,7 @@ fn m5_all_fixtures_found_with_normalization_variants_filters_and_safe_export() {
     let s2 = export_files(
         &db,
         &ExportOptions {
-            folder_id,
+            folder_id: Some(folder_id),
             file_ids,
             destination: export_dir.path().to_path_buf(),
             keep_structure: false,
@@ -308,11 +314,12 @@ fn m5_all_words_across_different_pages_and_short_terms_like_fallback() {
     let resp = search_folder(
         &db,
         &SearchQuery {
-            folder_id,
+            folder_id: Some(folder_id),
             query: "الميزانية المستودعات في".to_string(),
             mode: QueryMode::AllWords,
             search_filenames: false,
             exact_letters: false,
+            only_low_confidence: false,
             file_types: vec![],
             subfolder: None,
             modified_after_ns: None,

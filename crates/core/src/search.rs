@@ -7,6 +7,7 @@ use crate::normalize::{
 use rusqlite::types::Value;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,7 +29,8 @@ pub enum SortBy {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchQuery {
-    pub folder_id: i64,
+    /// Target folder ID, or `None` to search across all indexed folders at once.
+    pub folder_id: Option<i64>,
     pub query: String,
     #[serde(default)]
     pub mode: QueryMode,
@@ -36,6 +38,8 @@ pub struct SearchQuery {
     pub search_filenames: bool,
     #[serde(default)]
     pub exact_letters: bool,
+    #[serde(default)]
+    pub only_low_confidence: bool,
     #[serde(default)]
     pub file_types: Vec<String>,
     #[serde(default)]
@@ -69,6 +73,8 @@ pub struct SnippetSegment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
     pub file_id: i64,
+    pub folder_id: i64,
+    pub folder_name: String,
     pub document_id: Option<i64>,
     pub rel_path: String,
     pub file_name: String,
@@ -80,12 +86,31 @@ pub struct SearchHit {
     pub snippet: Vec<SnippetSegment>,
     pub matched_in_filename: bool,
     pub low_confidence: bool,
+    pub mean_confidence: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResponse {
     pub total_files: usize,
     pub hits: Vec<SearchHit>,
+}
+
+/// Split raw query into `(positive_query, excluded_raw_terms)`.
+/// Tokens starting with `-` followed by non-whitespace (e.g. `فاتورة -مسودة`) become exclusions.
+pub fn parse_query_exclusions(raw: &str) -> (String, Vec<String>) {
+    let mut pos_parts = Vec::new();
+    let mut excludes = Vec::new();
+    for tok in raw.split_whitespace() {
+        if let Some(rest) = tok.strip_prefix('-')
+            && !rest.is_empty()
+            && !rest.starts_with('-')
+        {
+            excludes.push(rest.to_string());
+        } else {
+            pos_parts.push(tok);
+        }
+    }
+    (pos_parts.join(" "), excludes)
 }
 
 /// Escape a term for FTS5 quoted string syntax (`"..."`).
@@ -144,62 +169,111 @@ fn expand_file_types(types: &[String]) -> Vec<String> {
 
 fn find_matching_doc_ids_for_term(
     db: &Database,
-    folder_id: i64,
+    folder_id: Option<i64>,
     term: &str,
 ) -> CoreResult<HashSet<i64>> {
     let char_len = term.chars().count();
     let mut ids = HashSet::new();
-    if char_len >= 3 {
-        let fts_q = escape_fts_phrase(term);
-        let mut stmt = db.conn().prepare(
-            "SELECT DISTINCT p.document_id
-             FROM pages_fts
-             JOIN pages p ON p.id = pages_fts.rowid
-             JOIN files fl ON fl.document_id = p.document_id
-             WHERE pages_fts MATCH ?1 AND fl.folder_id = ?2 AND fl.present = 1",
-        )?;
-        let rows = stmt.query_map(rusqlite::params![fts_q, folder_id], |r| r.get::<_, i64>(0))?;
-        for r in rows {
-            ids.insert(r?);
+    match (char_len >= 3, folder_id) {
+        (true, Some(fid)) => {
+            let fts_q = escape_fts_phrase(term);
+            let mut stmt = db.conn().prepare(
+                "SELECT DISTINCT p.document_id
+                 FROM pages_fts
+                 JOIN pages p ON p.id = pages_fts.rowid
+                 JOIN files fl ON fl.document_id = p.document_id
+                 WHERE pages_fts MATCH ?1 AND fl.folder_id = ?2 AND fl.present = 1",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![fts_q, fid], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.insert(r?);
+            }
         }
-    } else {
-        let like_pat = escape_like_pattern(term);
-        let mut stmt = db.conn().prepare(
-            "SELECT DISTINCT p.document_id
-             FROM pages p
-             JOIN files fl ON fl.document_id = p.document_id
-             WHERE p.norm_text LIKE ?1 ESCAPE '\\' AND fl.folder_id = ?2 AND fl.present = 1",
-        )?;
-        let rows = stmt.query_map(rusqlite::params![like_pat, folder_id], |r| {
-            r.get::<_, i64>(0)
-        })?;
-        for r in rows {
-            ids.insert(r?);
+        (true, None) => {
+            let fts_q = escape_fts_phrase(term);
+            let mut stmt = db.conn().prepare(
+                "SELECT DISTINCT p.document_id
+                 FROM pages_fts
+                 JOIN pages p ON p.id = pages_fts.rowid
+                 JOIN files fl ON fl.document_id = p.document_id
+                 WHERE pages_fts MATCH ?1 AND fl.present = 1",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![fts_q], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.insert(r?);
+            }
+        }
+        (false, Some(fid)) => {
+            let like_pat = escape_like_pattern(term);
+            let mut stmt = db.conn().prepare(
+                "SELECT DISTINCT p.document_id
+                 FROM pages p
+                 JOIN files fl ON fl.document_id = p.document_id
+                 WHERE p.norm_text LIKE ?1 ESCAPE '\\' AND fl.folder_id = ?2 AND fl.present = 1",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![like_pat, fid], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.insert(r?);
+            }
+        }
+        (false, None) => {
+            let like_pat = escape_like_pattern(term);
+            let mut stmt = db.conn().prepare(
+                "SELECT DISTINCT p.document_id
+                 FROM pages p
+                 JOIN files fl ON fl.document_id = p.document_id
+                 WHERE p.norm_text LIKE ?1 ESCAPE '\\' AND fl.present = 1",
+            )?;
+            let rows = stmt.query_map(rusqlite::params![like_pat], |r| r.get::<_, i64>(0))?;
+            for r in rows {
+                ids.insert(r?);
+            }
         }
     }
     Ok(ids)
 }
 
 /// Execute a full search with Arabic normalization, FTS5 trigram / LIKE fallback,
-/// exact-letter re-check, filename matching, filters, sorting, snippets, and pagination.
+/// `-word` exclusions, multi-folder support (`folder_id: None`), exact-letter re-check,
+/// low-confidence OCR filter, filename matching, filters, sorting, snippets, and pagination.
 pub fn search_folder(db: &Database, q: &SearchQuery) -> CoreResult<SearchResponse> {
-    let norm_query = normalize(&q.query);
-    if norm_query.is_empty() {
+    let (positive_raw, excluded_raw) = parse_query_exclusions(&q.query);
+    let norm_query = normalize(&positive_raw);
+
+    let excluded_terms: Vec<String> = excluded_raw
+        .iter()
+        .map(|s| {
+            if q.exact_letters {
+                normalize_light(s)
+            } else {
+                normalize(s)
+            }
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    // Allow empty positive query when browsing low-confidence OCR files specifically.
+    let browse_low_conf_only = norm_query.is_empty() && q.only_low_confidence;
+    if norm_query.is_empty() && !browse_low_conf_only {
         return Ok(SearchResponse {
             total_files: 0,
             hits: Vec::new(),
         });
     }
 
-    let terms: Vec<String> = match q.mode {
-        QueryMode::Phrase => vec![norm_query.clone()],
-        QueryMode::AllWords | QueryMode::AnyWord => {
-            norm_query.split_whitespace().map(String::from).collect()
+    let terms: Vec<String> = if browse_low_conf_only {
+        Vec::new()
+    } else {
+        match q.mode {
+            QueryMode::Phrase => vec![norm_query.clone()],
+            QueryMode::AllWords | QueryMode::AnyWord => {
+                norm_query.split_whitespace().map(String::from).collect()
+            }
         }
     };
 
-    let light_terms: Vec<String> = if q.exact_letters {
-        let lq = normalize_light(&q.query);
+    let light_terms: Vec<String> = if q.exact_letters && !browse_low_conf_only {
+        let lq = normalize_light(&positive_raw);
         match q.mode {
             QueryMode::Phrase => vec![lq],
             QueryMode::AllWords | QueryMode::AnyWord => {
@@ -212,38 +286,49 @@ pub fn search_folder(db: &Database, q: &SearchQuery) -> CoreResult<SearchRespons
 
     // 1. Candidate document_ids from page content
     let mut candidate_docs: HashSet<i64> = HashSet::new();
-    match q.mode {
-        QueryMode::Phrase | QueryMode::AnyWord => {
-            for t in &terms {
-                let set = find_matching_doc_ids_for_term(db, q.folder_id, t)?;
-                candidate_docs.extend(set);
-            }
-        }
-        QueryMode::AllWords => {
-            for (i, t) in terms.iter().enumerate() {
-                let set = find_matching_doc_ids_for_term(db, q.folder_id, t)?;
-                if i == 0 {
-                    candidate_docs = set;
-                } else {
-                    candidate_docs.retain(|id| set.contains(id));
+    if !browse_low_conf_only {
+        match q.mode {
+            QueryMode::Phrase | QueryMode::AnyWord => {
+                for t in &terms {
+                    let set = find_matching_doc_ids_for_term(db, q.folder_id, t)?;
+                    candidate_docs.extend(set);
                 }
-                if candidate_docs.is_empty() {
-                    break;
+            }
+            QueryMode::AllWords => {
+                for (i, t) in terms.iter().enumerate() {
+                    let set = find_matching_doc_ids_for_term(db, q.folder_id, t)?;
+                    if i == 0 {
+                        candidate_docs = set;
+                    } else {
+                        candidate_docs.retain(|id| set.contains(id));
+                    }
+                    if candidate_docs.is_empty() {
+                        break;
+                    }
                 }
             }
         }
     }
 
-    // 2. Load present files in this folder applying metadata filters (type, subfolder, date)
+    // 2. Load present files applying metadata filters (folder, low-conf, type, subfolder, date)
     let exts = expand_file_types(&q.file_types);
     let mut sql = String::from(
-        "SELECT fl.id, fl.document_id, fl.rel_path, fl.file_name, fl.norm_name, fl.ext, fl.size, fl.mtime_ns, d.mean_confidence
+        "SELECT fl.id, fl.folder_id, f.path, fl.document_id, fl.rel_path, fl.file_name, fl.norm_name, fl.ext, fl.size, fl.mtime_ns, d.mean_confidence
          FROM files fl
+         JOIN folders f ON f.id = fl.folder_id
          LEFT JOIN documents d ON d.id = fl.document_id
-         WHERE fl.folder_id = ?1 AND fl.present = 1",
+         WHERE fl.present = 1",
     );
-    let mut bind_vals: Vec<Value> = vec![Value::Integer(q.folder_id)];
+    let mut bind_vals: Vec<Value> = Vec::new();
 
+    if let Some(fid) = q.folder_id {
+        let idx = bind_vals.len() + 1;
+        sql.push_str(&format!(" AND fl.folder_id = ?{idx}"));
+        bind_vals.push(Value::Integer(fid));
+    }
+    if q.only_low_confidence {
+        sql.push_str(" AND d.mean_confidence IS NOT NULL AND d.mean_confidence < 70.0");
+    }
     if !exts.is_empty() {
         let placeholders = (0..exts.len())
             .map(|i| format!("?{}", bind_vals.len() + i + 1))
@@ -260,7 +345,6 @@ pub fn search_folder(db: &Database, q: &SearchQuery) -> CoreResult<SearchRespons
             let idx = bind_vals.len() + 1;
             sql.push_str(&format!(" AND (fl.rel_path LIKE ?{idx} ESCAPE '\\')"));
             let mut pat = escape_like_pattern(&format!("{clean}/"));
-            // Anchor to prefix (strip leading '%')
             pat.remove(0);
             bind_vals.push(Value::Text(pat));
         }
@@ -280,31 +364,97 @@ pub fn search_folder(db: &Database, q: &SearchQuery) -> CoreResult<SearchRespons
     let file_rows = stmt.query_map(rusqlite::params_from_iter(bind_vals.iter()), |r| {
         Ok((
             r.get::<_, i64>(0)?,
-            r.get::<_, Option<i64>>(1)?,
+            r.get::<_, i64>(1)?,
             r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
+            r.get::<_, Option<i64>>(3)?,
             r.get::<_, String>(4)?,
             r.get::<_, String>(5)?,
-            r.get::<_, i64>(6)?,
-            r.get::<_, i64>(7)?,
-            r.get::<_, Option<f64>>(8)?,
+            r.get::<_, String>(6)?,
+            r.get::<_, String>(7)?,
+            r.get::<_, i64>(8)?,
+            r.get::<_, i64>(9)?,
+            r.get::<_, Option<f64>>(10)?,
         ))
     })?;
 
-    // Cache document evaluation per document_id (multiple files may share a content hash)
+    // Cache document evaluation per document_id
     #[allow(clippy::type_complexity)]
-    let mut doc_eval_cache: HashMap<i64, Option<(usize, i64, Vec<SnippetSegment>)>> =
-        HashMap::new();
+    let mut doc_eval_cache: HashMap<i64, DocEvalResult> = HashMap::new();
     let mut hits: Vec<SearchHit> = Vec::new();
 
     for row in file_rows {
-        let (file_id, doc_id, rel_path, file_name, norm_name, ext, size, mtime_ns, mean_conf) =
-            row?;
+        let (
+            file_id,
+            folder_id,
+            folder_path,
+            doc_id,
+            rel_path,
+            file_name,
+            norm_name,
+            ext,
+            size,
+            mtime_ns,
+            mean_conf,
+        ) = row?;
+
+        let folder_name = Path::new(&folder_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&folder_path)
+            .to_string();
+        let low_confidence = mean_conf.is_some_and(|c| c < 70.0);
+
+        if browse_low_conf_only {
+            let preview_snip = if let Some(did) = doc_id {
+                db.get_document_pages(did)?
+                    .first()
+                    .map(|p| {
+                        let t: String = p.text.chars().take(160).collect();
+                        vec![SnippetSegment {
+                            text: t,
+                            highlighted: false,
+                        }]
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            hits.push(SearchHit {
+                file_id,
+                folder_id,
+                folder_name,
+                document_id: doc_id,
+                rel_path,
+                file_name,
+                ext,
+                size,
+                mtime_ns,
+                match_count: 1,
+                first_page_no: 1,
+                snippet: preview_snip,
+                matched_in_filename: false,
+                low_confidence,
+                mean_confidence: mean_conf,
+            });
+            continue;
+        }
+
+        // Check filename exclusion if excluded terms exist
+        let name_hay = if q.exact_letters {
+            normalize_light(&file_name)
+        } else {
+            norm_name.clone()
+        };
+        if excluded_terms
+            .iter()
+            .any(|ex| name_hay.contains(ex.as_str()))
+        {
+            continue;
+        }
 
         let name_matches = if q.search_filenames {
             if q.exact_letters {
-                let ln = normalize_light(&file_name);
-                matches_terms(&ln, &light_terms, q.mode)
+                matches_terms(&name_hay, &light_terms, q.mode)
             } else {
                 matches_terms(&norm_name, &terms, q.mode)
             }
@@ -312,19 +462,35 @@ pub fn search_folder(db: &Database, q: &SearchQuery) -> CoreResult<SearchRespons
             false
         };
 
-        let content_hit = if let Some(did) = doc_id
-            && candidate_docs.contains(&did)
+        let doc_eval = if let Some(did) = doc_id
+            && (candidate_docs.contains(&did) || (name_matches && !excluded_terms.is_empty()))
         {
             if let Some(cached) = doc_eval_cache.get(&did) {
                 cached.clone()
             } else {
-                let eval =
-                    evaluate_document(db, did, &terms, &light_terms, q.mode, q.exact_letters)?;
+                let eval = evaluate_document(
+                    db,
+                    did,
+                    &terms,
+                    &light_terms,
+                    &excluded_terms,
+                    q.mode,
+                    q.exact_letters,
+                )?;
                 doc_eval_cache.insert(did, eval.clone());
                 eval
             }
         } else {
-            None
+            DocEvalResult::NoMatch
+        };
+
+        if matches!(doc_eval, DocEvalResult::Excluded) {
+            continue;
+        }
+
+        let content_hit = match doc_eval {
+            DocEvalResult::Matched(cnt, pg, snip) => Some((cnt, pg, snip)),
+            _ => None,
         };
 
         if content_hit.is_none() && !name_matches {
@@ -343,10 +509,10 @@ pub fn search_folder(db: &Database, q: &SearchQuery) -> CoreResult<SearchRespons
             ),
         };
 
-        let low_confidence = mean_conf.is_some_and(|c| c < 70.0);
-
         hits.push(SearchHit {
             file_id,
+            folder_id,
+            folder_name,
             document_id: doc_id,
             rel_path,
             file_name,
@@ -358,6 +524,7 @@ pub fn search_folder(db: &Database, q: &SearchQuery) -> CoreResult<SearchRespons
             snippet,
             matched_in_filename: name_matches,
             low_confidence,
+            mean_confidence: mean_conf,
         });
     }
 
@@ -385,6 +552,13 @@ pub fn search_folder(db: &Database, q: &SearchQuery) -> CoreResult<SearchRespons
     })
 }
 
+#[derive(Debug, Clone)]
+enum DocEvalResult {
+    Matched(usize, i64, Vec<SnippetSegment>),
+    NoMatch,
+    Excluded,
+}
+
 fn matches_terms(haystack: &str, terms: &[String], mode: QueryMode) -> bool {
     match mode {
         QueryMode::Phrase | QueryMode::AllWords => {
@@ -399,9 +573,10 @@ fn evaluate_document(
     document_id: i64,
     terms: &[String],
     light_terms: &[String],
+    excluded_terms: &[String],
     mode: QueryMode,
     exact_letters: bool,
-) -> CoreResult<Option<(usize, i64, Vec<SnippetSegment>)>> {
+) -> CoreResult<DocEvalResult> {
     let pages = db.get_document_pages(document_id)?;
     let active_terms = if exact_letters { light_terms } else { terms };
 
@@ -415,6 +590,9 @@ fn evaluate_document(
         } else {
             p.norm_text.clone()
         };
+        if excluded_terms.iter().any(|ex| hay.contains(ex.as_str())) {
+            return Ok(DocEvalResult::Excluded);
+        }
         let mut page_hits = 0usize;
         for (ti, term) in active_terms.iter().enumerate() {
             if term.is_empty() {
@@ -439,12 +617,16 @@ fn evaluate_document(
         QueryMode::AnyWord => !found_terms.is_empty(),
     };
     if !ok {
-        return Ok(None);
+        return Ok(DocEvalResult::NoMatch);
     }
 
     let (first_page_no, page_text) = first_match_page.unwrap_or((1, String::new()));
     let snippet = build_snippet(&page_text, active_terms, exact_letters, 160);
-    Ok(Some((total_matches, first_page_no, snippet)))
+    Ok(DocEvalResult::Matched(
+        total_matches,
+        first_page_no,
+        snippet,
+    ))
 }
 
 /// Build a ~`window_chars` snippet of the ORIGINAL text centered around the first match,
@@ -529,17 +711,18 @@ pub fn build_snippet(
     segments
 }
 
-/// Highlight all matches of `query` in a full page's original text (for the preview pane).
+/// Highlight all matches of `query` (ignoring `-excluded` tokens) in a full page's original text.
 pub fn highlight_full_text(
     original: &str,
     query: &str,
     mode: QueryMode,
     exact_letters: bool,
 ) -> Vec<SnippetSegment> {
+    let (positive_raw, _) = parse_query_exclusions(query);
     let q_norm = if exact_letters {
-        normalize_light(query)
+        normalize_light(&positive_raw)
     } else {
-        normalize(query)
+        normalize(&positive_raw)
     };
     if q_norm.is_empty() {
         return vec![SnippetSegment {
@@ -612,7 +795,6 @@ fn find_original_match_ranges(
         }
     }
     raw_ranges.sort_by_key(|&(s, e)| (s, e));
-    // Merge overlapping spans
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for (s, e) in raw_ranges {
         if let Some(last) = merged.last_mut()

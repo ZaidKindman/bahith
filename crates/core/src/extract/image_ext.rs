@@ -96,3 +96,30 @@ fn apply_exif_orientation(path: &Path, img: DynamicImage) -> DynamicImage {
         _ => img,
     }
 }
+
+/// Load a raster image (applying EXIF orientation), downscale to `max_side` if larger,
+/// and encode as PNG bytes for visual preview in the UI.
+pub fn render_image_preview_png_bytes(path: &Path, max_side: u32) -> CoreResult<Vec<u8>> {
+    let reader = ImageReader::open(path)?
+        .with_guessed_format()
+        .map_err(|e| CoreError::Corrupt(format!("image format guess failed: {e}")))?;
+    let (w, h) = reader
+        .into_dimensions()
+        .map_err(|e| CoreError::Corrupt(format!("corrupt image header: {e}")))?;
+    if u64::from(w) * u64::from(h) > MAX_IMAGE_PIXELS {
+        return Err(CoreError::LimitExceeded(
+            "image exceeds max pixels".to_string(),
+        ));
+    }
+    let mut img =
+        image::open(path).map_err(|e| CoreError::Corrupt(format!("image decode failed: {e}")))?;
+    img = apply_exif_orientation(path, img);
+    let max_dim = max_side.max(400);
+    if img.width() > max_dim || img.height() > max_dim {
+        img = img.thumbnail(max_dim, max_dim);
+    }
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut cursor, image::ImageFormat::Png)
+        .map_err(|e| CoreError::Corrupt(format!("png encode failed: {e}")))?;
+    Ok(cursor.into_inner())
+}

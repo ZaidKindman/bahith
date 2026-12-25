@@ -19,6 +19,8 @@ export interface SnippetSegment {
 
 export interface SearchHit {
   file_id: number;
+  folder_id: number;
+  folder_name: string;
   document_id: number | null;
   rel_path: string;
   file_name: string;
@@ -30,6 +32,7 @@ export interface SearchHit {
   snippet: SnippetSegment[];
   matched_in_filename: boolean;
   low_confidence: boolean;
+  mean_confidence: number | null;
 }
 
 export interface SearchResponse {
@@ -48,6 +51,7 @@ export interface DocumentTextResponse {
   file_id: number;
   file_name: string;
   rel_path: string;
+  ext: string;
   pages: DocumentPageView[];
 }
 
@@ -65,6 +69,7 @@ export interface AppSettings {
   always_ocr_pdf: boolean;
   exact_letters: boolean;
   low_end_mode: boolean;
+  auto_watch: boolean;
   excluded_subfolders: string[];
   worker_count: number;
   theme: ThemeMode;
@@ -110,4 +115,26 @@ export interface IndexTransferStats {
   documents_transferred: number;
   documents_skipped: number;
   pages_transferred: number;
+}
+
+export interface DuplicateFileEntry {
+  file_id: number;
+  folder_id: number;
+  folder_name: string;
+  rel_path: string;
+  file_name: string;
+}
+
+export interface DuplicateGroup {
+  content_hash: string;
+  size: number;
+  wasted_bytes: number;
+  files: DuplicateFileEntry[];
+}
+
+export interface CompactStats {
+  removed_missing_files: number;
+  removed_orphan_docs: number;
+  bytes_before: number;
+  bytes_after: number;
 }

@@ -202,6 +202,32 @@ fn render_page(page: &PdfPage<'_>, dpi: f32, max_side: f32) -> CoreResult<image:
         .map_err(|e| CoreError::Corrupt(format!("pdf bitmap conversion failed: {e}")))
 }
 
+/// Render a single 1-based PDF page into PNG bytes for visual preview in the UI.
+pub fn render_pdf_page_png_bytes(
+    path: &Path,
+    page_no: i64,
+    max_side: u32,
+    pdfium_dir: Option<&Path>,
+) -> CoreResult<Vec<u8>> {
+    let pdfium_guard = get_pdfium(pdfium_dir)?;
+    let pdfium = pdfium_guard
+        .lock()
+        .map_err(|_| CoreError::Corrupt("pdfium lock poisoned".to_string()))?;
+    let doc = pdfium
+        .load_pdf_from_file(path, None)
+        .map_err(|e| CoreError::Corrupt(format!("pdfium preview load failed: {e}")))?;
+    let idx = page_no.saturating_sub(1) as i32;
+    let page = doc
+        .pages()
+        .get(idx)
+        .map_err(|e| CoreError::Corrupt(format!("pdf page {page_no} unavailable: {e}")))?;
+    let img = render_page(&page, 150.0, max_side.max(400) as f32)?;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut cursor, image::ImageFormat::Png)
+        .map_err(|e| CoreError::Corrupt(format!("png encode failed: {e}")))?;
+    Ok(cursor.into_inner())
+}
+
 /// Return a process-wide initialized PDFium singleton (PDFium cannot be repeatedly
 /// initialized and destroyed in the same process).
 pub fn get_pdfium(explicit_dir: Option<&Path>) -> CoreResult<&'static Mutex<Pdfium>> {

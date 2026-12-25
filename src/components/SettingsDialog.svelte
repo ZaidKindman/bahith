@@ -9,6 +9,7 @@
     onOpenDataLocation,
     onExportIndex,
     onImportIndex,
+    onCompactIndex,
     onClearIndex,
     onReindex,
     onClose,
@@ -19,6 +20,7 @@
     onOpenDataLocation: () => void;
     onExportIndex: () => Promise<string | null>;
     onImportIndex: () => Promise<string | null>;
+    onCompactIndex: () => Promise<string | null>;
     onClearIndex: () => Promise<void>;
     onReindex: () => void;
     onClose: () => void;
@@ -28,12 +30,15 @@
   let alwaysOcrPdf = $state(settings.always_ocr_pdf);
   let exactLetters = $state(settings.exact_letters);
   let lowEndMode = $state(settings.low_end_mode ?? false);
+  let autoWatch = $state(settings.auto_watch ?? true);
   let excludedText = $state(settings.excluded_subfolders.join("\n"));
   let workerCount = $state(settings.worker_count);
   let theme = $state(settings.theme);
 
   let confirmingClear = $state(false);
   let transferStatus = $state<string | null>(null);
+  let compactStatus = $state<string | null>(null);
+  let compacting = $state(false);
   let qualityChanged = $derived(ocrQuality !== settings.ocr_quality);
   let saving = $state(false);
 
@@ -49,6 +54,7 @@
         always_ocr_pdf: alwaysOcrPdf,
         exact_letters: exactLetters,
         low_end_mode: lowEndMode,
+        auto_watch: autoWatch,
         excluded_subfolders,
         worker_count: Math.max(1, Math.min(8, Number(workerCount) || 1)),
         theme,
@@ -91,6 +97,11 @@
       <label class="checkbox-label">
         <input type="checkbox" bind:checked={exactLetters} />
         <span>{AR.exactLetters}</span>
+      </label>
+
+      <label class="checkbox-label">
+        <input type="checkbox" bind:checked={autoWatch} />
+        <span>{AR.autoWatch}</span>
       </label>
 
       <div class="field" style="background:var(--surface-muted); padding:0.75rem; border-radius:var(--radius); border:1px solid var(--border);">
@@ -176,10 +187,29 @@
         {/if}
       </div>
 
-      <div style="border-block-start:1px solid var(--border); padding-block-start:1rem;">
-        {#if !confirmingClear}
-          <button class="danger" onclick={() => (confirmingClear = true)}>{AR.clearIndex}</button>
-        {:else}
+      <div style="border-block-start:1px solid var(--border); padding-block-start:1rem; display:flex; flex-direction:column; gap:0.65rem;">
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <button
+            disabled={compacting}
+            onclick={async () => {
+              compacting = true;
+              try {
+                compactStatus = await onCompactIndex();
+              } finally {
+                compacting = false;
+              }
+            }}
+          >
+            {AR.compactIndex}
+          </button>
+          {#if !confirmingClear}
+            <button class="danger" onclick={() => (confirmingClear = true)}>{AR.clearIndex}</button>
+          {/if}
+        </div>
+        {#if compactStatus}
+          <div class="banner-warn">{compactStatus}</div>
+        {/if}
+        {#if confirmingClear}
           <div class="banner-warn" style="display:flex; flex-direction:column; gap:0.65rem;">
             <span>{AR.clearIndexConfirm}</span>
             <div style="display:flex; gap:0.5rem;">

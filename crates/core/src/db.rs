@@ -903,6 +903,177 @@ impl Database {
         tx.commit()?;
         Ok(stats)
     }
+
+    // ---- Duplicate Detection, Index Compaction & Search History ----
+
+    /// Return groups of files sharing identical BLAKE3 content (`present = 1`).
+    /// If `folder_id` is `Some`, restricts to that folder; if `None`, scans across all folders.
+    pub fn list_duplicate_groups(&self, folder_id: Option<i64>) -> CoreResult<Vec<DuplicateGroup>> {
+        let sql = if folder_id.is_some() {
+            "SELECT d.id, d.content_hash, fl.id, fl.folder_id, f.path, fl.rel_path, fl.file_name, fl.size
+             FROM files fl
+             JOIN documents d ON d.id = fl.document_id
+             JOIN folders f ON f.id = fl.folder_id
+             WHERE fl.present = 1 AND fl.folder_id = ?1
+               AND fl.document_id IN (
+                   SELECT document_id FROM files
+                   WHERE present = 1 AND folder_id = ?1 AND document_id IS NOT NULL
+                   GROUP BY document_id HAVING COUNT(*) > 1
+               )
+             ORDER BY fl.size DESC, d.id ASC, fl.rel_path ASC"
+        } else {
+            "SELECT d.id, d.content_hash, fl.id, fl.folder_id, f.path, fl.rel_path, fl.file_name, fl.size
+             FROM files fl
+             JOIN documents d ON d.id = fl.document_id
+             JOIN folders f ON f.id = fl.folder_id
+             WHERE fl.present = 1
+               AND fl.document_id IN (
+                   SELECT document_id FROM files
+                   WHERE present = 1 AND document_id IS NOT NULL
+                   GROUP BY document_id HAVING COUNT(*) > 1
+               )
+             ORDER BY fl.size DESC, d.id ASC, fl.rel_path ASC"
+        };
+
+        let mut stmt = self.conn.prepare(sql)?;
+        let mut groups: Vec<DuplicateGroup> = Vec::new();
+        let mut idx_by_doc: std::collections::HashMap<i64, usize> =
+            std::collections::HashMap::new();
+
+        let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<_> {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+            ))
+        };
+
+        let rows: Vec<_> = match folder_id {
+            Some(fid) => stmt
+                .query_map(params![fid], map_row)?
+                .collect::<Result<Vec<_>, _>>()?,
+            None => stmt
+                .query_map([], map_row)?
+                .collect::<Result<Vec<_>, _>>()?,
+        };
+
+        for (doc_id, hash, file_id, fid, folder_path, rel_path, file_name, size) in rows {
+            let folder_name = Path::new(&folder_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&folder_path)
+                .to_string();
+            let entry = DuplicateFileEntry {
+                file_id,
+                folder_id: fid,
+                folder_name,
+                rel_path,
+                file_name,
+            };
+            if let Some(&idx) = idx_by_doc.get(&doc_id) {
+                groups[idx].files.push(entry);
+            } else {
+                idx_by_doc.insert(doc_id, groups.len());
+                groups.push(DuplicateGroup {
+                    content_hash: hash,
+                    size,
+                    wasted_bytes: 0,
+                    files: vec![entry],
+                });
+            }
+        }
+
+        for g in &mut groups {
+            let copies = g.files.len().saturating_sub(1) as i64;
+            g.wasted_bytes = g.size.saturating_mul(copies);
+        }
+        groups.sort_by_key(|a| std::cmp::Reverse(a.wasted_bytes));
+        Ok(groups)
+    }
+
+    /// Remove stale `present = 0` file entries, prune orphaned documents/pages/FTS rows,
+    /// checkpoint the WAL, and run `VACUUM` to reclaim disk space.
+    pub fn compact_index(&mut self, db_path: Option<&Path>) -> CoreResult<CompactStats> {
+        let bytes_before = db_path
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+
+        let removed_missing_files = self
+            .conn
+            .execute("DELETE FROM files WHERE present = 0", [])?;
+        let removed_orphan_docs = self.prune_orphan_documents()?;
+
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+
+        let bytes_after = db_path
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+
+        Ok(CompactStats {
+            removed_missing_files,
+            removed_orphan_docs,
+            bytes_before,
+            bytes_after,
+        })
+    }
+
+    /// Record a non-empty search query into recent history (up to 15 unique entries, newest first).
+    pub fn record_search_history(&self, query: &str) -> CoreResult<()> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let mut history = self.get_search_history()?;
+        history.retain(|q| q != trimmed);
+        history.insert(0, trimmed.to_string());
+        history.truncate(15);
+        let json = serde_json::to_string(&history)?;
+        self.set_setting("search_history", &json)
+    }
+
+    pub fn get_search_history(&self) -> CoreResult<Vec<String>> {
+        match self.get_setting("search_history")? {
+            Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn clear_search_history(&self) -> CoreResult<()> {
+        self.set_setting("search_history", "[]")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateFileEntry {
+    pub file_id: i64,
+    pub folder_id: i64,
+    pub folder_name: String,
+    pub rel_path: String,
+    pub file_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateGroup {
+    pub content_hash: String,
+    pub size: i64,
+    pub wasted_bytes: i64,
+    pub files: Vec<DuplicateFileEntry>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CompactStats {
+    pub removed_missing_files: usize,
+    pub removed_orphan_docs: usize,
+    pub bytes_before: u64,
+    pub bytes_after: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

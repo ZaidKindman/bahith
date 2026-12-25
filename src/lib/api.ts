@@ -2,8 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
+  CompactStats,
   DataLocationInfo,
   DocumentTextResponse,
+  DuplicateGroup,
   ExportProgressPayload,
   ExportSummary,
   FailedFileRecord,
@@ -16,12 +18,29 @@ import type {
   SortBy,
 } from "./types";
 
+export interface SearchRequestParams {
+  folderId: number | null;
+  query: string;
+  mode: QueryMode;
+  searchFilenames: boolean;
+  exactLetters: boolean;
+  onlyLowConfidence: boolean;
+  fileTypes: string[];
+  subfolder: string | null;
+  modifiedAfterNs: number | null;
+  modifiedBeforeNs: number | null;
+  sort: SortBy;
+  limit: number;
+  offset: number;
+}
+
 export const api = {
   chooseFolder: () => invoke<FolderRecord | null>("choose_folder"),
   addFolder: (path: string) => invoke<FolderRecord>("add_folder", { path }),
   listFolders: () => invoke<FolderRecord[]>("list_folders"),
   removeFolder: (folderId: number) => invoke<void>("remove_folder", { folderId }),
   relocateFolder: (folderId: number) => invoke<FolderRecord | null>("relocate_folder", { folderId }),
+  watchFolder: (folderId: number | null) => invoke<void>("watch_folder", { folderId }),
   exportIndex: (folderId: number | null) => invoke<IndexTransferStats | null>("export_index", { folderId }),
   importIndex: () => invoke<IndexTransferStats | null>("import_index"),
 
@@ -31,20 +50,9 @@ export const api = {
   cancelIndexing: () => invoke<void>("cancel_indexing"),
   skipCurrentFile: (relPath: string | null) => invoke<void>("skip_current_file", { relPath }),
 
-  search: (params: {
-    folderId: number;
-    query: string;
-    mode: QueryMode;
-    searchFilenames: boolean;
-    exactLetters: boolean;
-    fileTypes: string[];
-    subfolder: string | null;
-    modifiedAfterNs: number | null;
-    modifiedBeforeNs: number | null;
-    sort: SortBy;
-    limit: number;
-    offset: number;
-  }) => invoke<SearchResponse>("search", { req: params }),
+  search: (params: SearchRequestParams) => invoke<SearchResponse>("search", { req: params }),
+  exportResultsCsv: (params: SearchRequestParams) =>
+    invoke<number | null>("export_results_csv", { req: params }),
 
   getDocumentText: (params: {
     fileId: number;
@@ -53,13 +61,22 @@ export const api = {
     exactLetters: boolean;
   }) => invoke<DocumentTextResponse>("get_document_text", params),
 
+  getPagePreviewImage: (fileId: number, pageNo: number) =>
+    invoke<string>("get_page_preview_image", { fileId, pageNo }),
+
+  listDuplicates: (folderId: number | null) =>
+    invoke<DuplicateGroup[]>("list_duplicates", { folderId }),
+  compactIndex: () => invoke<CompactStats>("compact_index"),
+  getSearchHistory: () => invoke<string[]>("get_search_history"),
+  clearSearchHistory: () => invoke<void>("clear_search_history"),
+
   openFile: (fileId: number) => invoke<void>("open_file", { fileId }),
   revealFile: (fileId: number) => invoke<void>("reveal_file", { fileId }),
   reocrFile: (fileId: number) => invoke<void>("reocr_file", { fileId }),
 
   chooseExportDestination: () => invoke<string | null>("choose_export_destination"),
   exportFiles: (params: {
-    folderId: number;
+    folderId: number | null;
     fileIds: number[];
     destination: string;
     keepStructure: boolean;

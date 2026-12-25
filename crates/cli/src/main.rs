@@ -1,5 +1,5 @@
 use bahith_core::db::Database;
-use bahith_core::export::{ExportOptions, export_files};
+use bahith_core::export::{ExportOptions, export_files, export_results_csv};
 use bahith_core::indexer::{IndexConfig, IndexControl, index_folder_with_workers};
 use bahith_core::ocr::OcrQuality;
 use bahith_core::scan::{ScanOptions, now_unix_secs};
@@ -81,6 +81,12 @@ enum Commands {
         #[arg(long, default_value_t = 50)]
         limit: usize,
         #[arg(long)]
+        all_folders: bool,
+        #[arg(long)]
+        low_confidence: bool,
+        #[arg(long)]
+        csv: Option<PathBuf>,
+        #[arg(long)]
         json: bool,
     },
     /// Copy matching files for a query into a destination folder (never overwrites).
@@ -110,6 +116,17 @@ enum Commands {
     /// Import a .bahithidx file (or another bahith.db) so moved folders skip re-OCR.
     ImportIndex {
         input: PathBuf,
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
+    /// List duplicate files (identical BLAKE3 content hash).
+    Duplicates {
+        dir: Option<PathBuf>,
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
+    /// Remove deleted-file entries and compact/VACUUM the SQLite index.
+    Compact {
         #[arg(long)]
         db: Option<PathBuf>,
     },
@@ -192,13 +209,19 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
             subfolder,
             sort,
             limit,
+            all_folders,
+            low_confidence,
+            csv,
             json,
         } => {
             let db_path = db.unwrap_or_else(default_db_path);
             let database = Database::open(&db_path)?;
-            let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
-            let folder_id =
-                database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?;
+            let folder_id = if all_folders {
+                None
+            } else {
+                let canon = std::fs::canonicalize(&dir).unwrap_or(dir);
+                Some(database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?)
+            };
             let resp = search_folder(
                 &database,
                 &SearchQuery {
@@ -211,6 +234,7 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
                     },
                     search_filenames: !no_filenames,
                     exact_letters: exact,
+                    only_low_confidence: low_confidence,
                     file_types: ext,
                     subfolder,
                     modified_after_ns: None,
@@ -224,7 +248,10 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
                     offset: 0,
                 },
             )?;
-            if json {
+            if let Some(csv_path) = csv {
+                let count = export_results_csv(&resp.hits, &csv_path)?;
+                println!("Exported {count} rows to {}", csv_path.display());
+            } else if json {
                 println!("{}", serde_json::to_string_pretty(&resp)?);
             } else {
                 println!("Total files: {}", resp.total_files);
@@ -262,11 +289,12 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
             let resp = search_folder(
                 &database,
                 &SearchQuery {
-                    folder_id,
+                    folder_id: Some(folder_id),
                     query,
                     mode: QueryMode::Phrase,
                     search_filenames: true,
                     exact_letters: false,
+                    only_low_confidence: false,
                     file_types: vec![],
                     subfolder: None,
                     modified_after_ns: None,
@@ -280,7 +308,7 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
             let summary = export_files(
                 &database,
                 &ExportOptions {
-                    folder_id,
+                    folder_id: Some(folder_id),
                     file_ids: ids,
                     destination: dest,
                     keep_structure: !flat,
@@ -316,6 +344,25 @@ fn run_cmd(cmd: Commands) -> Result<(), Box<dyn std::error::Error>> {
             let db_path = db.unwrap_or_else(default_db_path);
             let mut database = Database::open(&db_path)?;
             let stats = database.import_index_bundle(&input)?;
+            println!("{}", serde_json::to_string_pretty(&stats)?);
+        }
+        Commands::Duplicates { dir, db } => {
+            let db_path = db.unwrap_or_else(default_db_path);
+            let database = Database::open(&db_path)?;
+            let folder_id = match dir {
+                Some(d) => {
+                    let canon = std::fs::canonicalize(&d).unwrap_or(d);
+                    Some(database.upsert_folder(&canon.to_string_lossy(), None, now_unix_secs())?)
+                }
+                None => None,
+            };
+            let groups = database.list_duplicate_groups(folder_id)?;
+            println!("{}", serde_json::to_string_pretty(&groups)?);
+        }
+        Commands::Compact { db } => {
+            let db_path = db.unwrap_or_else(default_db_path);
+            let mut database = Database::open(&db_path)?;
+            let stats = database.compact_index(Some(&db_path))?;
             println!("{}", serde_json::to_string_pretty(&stats)?);
         }
     }

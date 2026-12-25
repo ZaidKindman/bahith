@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { api } from "./lib/api";
-  import { AR, errorReason, fmt } from "./lib/ar";
+  import { api, type SearchRequestParams } from "./lib/api";
+  import { AR, errorReason, fmt, formatBytesAr } from "./lib/ar";
   import type {
     AppSettings,
     DataLocationInfo,
     DocumentTextResponse,
+    DuplicateGroup,
     ExportProgressPayload,
     ExportSummary,
     FailedFileRecord,
@@ -21,6 +22,9 @@
   import FailedDialog from "./components/FailedDialog.svelte";
   import SettingsDialog from "./components/SettingsDialog.svelte";
   import ExportDialog from "./components/ExportDialog.svelte";
+  import DuplicatesDialog from "./components/DuplicatesDialog.svelte";
+
+  const IMAGE_PREVIEW_EXTS = new Set(["pdf", "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"]);
 
   // App state
   let folders = $state<FolderRecord[]>([]);
@@ -30,12 +34,14 @@
     always_ocr_pdf: false,
     exact_letters: false,
     low_end_mode: false,
+    auto_watch: true,
     excluded_subfolders: [],
     worker_count: 2,
     theme: "system",
   });
   let dataLocation = $state<DataLocationInfo | null>(null);
   let bannerError = $state<string | null>(null);
+  let bannerNotice = $state<string | null>(null);
   let startStatus = $state<string | null>(null);
 
   // Indexing state
@@ -53,29 +59,42 @@
   let subfolder = $state("");
   let sort = $state<SortBy>("relevance");
   let searchFilenames = $state(true);
+  let searchAllFolders = $state(false);
+  let onlyLowConfidence = $state(false);
+  let searchHistory = $state<string[]>([]);
   let totalFiles = $state(0);
   let hits = $state<SearchHit[]>([]);
   let searching = $state(false);
   let selectedIds = $state<Set<number>>(new Set());
 
-  // Preview state
+  // Preview state (text + original PDF/image page visual preview)
   let activeHit = $state<SearchHit | null>(null);
   let previewDoc = $state<DocumentTextResponse | null>(null);
   let previewLoading = $state(false);
   let showPreviewMobile = $state(false);
   let activeMatchIdx = $state(0);
+  let previewMode = $state<"text" | "image" | "both">("text");
+  let previewPageNo = $state(1);
+  let previewImageUrl = $state<string | null>(null);
+  let previewImageLoading = $state(false);
+  let previewImageError = $state(false);
 
   // Dialogs
   let showSettings = $state(false);
   let showFailed = $state(false);
   let showExport = $state(false);
+  let showDuplicates = $state(false);
+  let duplicateGroups = $state<DuplicateGroup[]>([]);
+  let duplicatesLoading = $state(false);
+  let duplicatesAllFolders = $state(false);
+
   let exportTargetIds = $state<number[]>([]);
   let exportDest = $state("");
   let exportProgress = $state<ExportProgressPayload | null>(null);
   let exportSummary = $state<ExportSummary | null>(null);
   let exporting = $state(false);
 
-  // Virtualized list window (renders visible slice + overscan for 10k+ lists)
+  // Virtualized list window
   let listScrollTop = $state(0);
   let listHeight = $state(600);
   const ROW_ESTIMATE = 148;
@@ -86,6 +105,10 @@
     const end = Math.min(hits.length, start + visibleCount);
     return { start, end };
   });
+
+  let supportsVisualPreview = $derived(
+    activeHit !== null && IMAGE_PREVIEW_EXTS.has(activeHit.ext.toLowerCase()),
+  );
 
   let searchInputEl = $state<HTMLInputElement | null>(null);
   let previewBodyEl = $state<HTMLDivElement | null>(null);
@@ -114,17 +137,19 @@
 
     (async () => {
       try {
-        const [fList, s, loc] = await Promise.all([
+        const [fList, s, loc, hist] = await Promise.all([
           api.listFolders(),
           api.getSettings(),
           api.getDataLocation(),
+          api.getSearchHistory(),
         ]);
         folders = fList;
         settings = s;
         dataLocation = loc;
+        searchHistory = hist;
         applyTheme(s.theme);
       } catch {
-        // Ignore when running outside Tauri during static preview
+        // Running outside Tauri during static preview
       }
 
       try {
@@ -143,7 +168,7 @@
               indexPaused = false;
               failedFiles = await api.listFailed(activeFolder.id);
               folders = await api.listFolders();
-              if (committedQuery.trim()) {
+              if (committedQuery.trim() || onlyLowConfidence) {
                 await runSearch();
               }
             }
@@ -205,17 +230,29 @@
 
   async function activateFolder(folder: FolderRecord) {
     bannerError = null;
+    bannerNotice = null;
     activeFolder = folder;
     hits = [];
     totalFiles = 0;
     activeHit = null;
     previewDoc = null;
+    previewImageUrl = null;
     selectedIds = new Set();
     committedQuery = "";
     query = "";
+    onlyLowConfidence = false;
     folders = await api.listFolders();
     failedFiles = await api.listFailed(folder.id);
     await startIndexing(folder.id);
+  }
+
+  async function leaveActiveFolder() {
+    activeFolder = null;
+    try {
+      await api.watchFolder(null);
+    } catch {
+      // ignore
+    }
   }
 
   async function startIndexing(folderId: number) {
@@ -279,6 +316,20 @@
     }
   }
 
+  async function handleCompactIndex(): Promise<string | null> {
+    try {
+      const stats = await api.compactIndex();
+      return fmt(AR.compactDone, {
+        files: stats.removed_missing_files,
+        docs: stats.removed_orphan_docs,
+        before: formatBytesAr(stats.bytes_before),
+        after: formatBytesAr(stats.bytes_after),
+      });
+    } catch (e: any) {
+      return errorReason(String(e));
+    }
+  }
+
   function computeModifiedAfterNs(): number | null {
     if (!dateFilter) return null;
     const nowMs = Date.now();
@@ -290,41 +341,52 @@
     return deltaMs > 0 ? (nowMs - deltaMs) * 1_000_000 : null;
   }
 
+  function buildSearchParams(limit = 2000): SearchRequestParams {
+    return {
+      folderId: searchAllFolders ? null : (activeFolder?.id ?? null),
+      query,
+      mode,
+      searchFilenames,
+      exactLetters: settings.exact_letters,
+      onlyLowConfidence,
+      fileTypes: typeFilter ? [typeFilter] : [],
+      subfolder: subfolder.trim() || null,
+      modifiedAfterNs: computeModifiedAfterNs(),
+      modifiedBeforeNs: null,
+      sort,
+      limit,
+      offset: 0,
+    };
+  }
+
   async function runSearch() {
-    if (!activeFolder) return;
+    if (!activeFolder && !searchAllFolders) return;
     committedQuery = query;
-    if (!query.trim()) {
+    bannerNotice = null;
+    if (!query.trim() && !onlyLowConfidence) {
       hits = [];
       totalFiles = 0;
       activeHit = null;
       previewDoc = null;
+      previewImageUrl = null;
       return;
     }
     searching = true;
     bannerError = null;
     try {
-      const resp = await api.search({
-        folderId: activeFolder.id,
-        query,
-        mode,
-        searchFilenames,
-        exactLetters: settings.exact_letters,
-        fileTypes: typeFilter ? [typeFilter] : [],
-        subfolder: subfolder.trim() || null,
-        modifiedAfterNs: computeModifiedAfterNs(),
-        modifiedBeforeNs: null,
-        sort,
-        limit: 2000,
-        offset: 0,
-      });
+      const resp = await api.search(buildSearchParams(2000));
       hits = resp.hits;
       totalFiles = resp.total_files;
       selectedIds = new Set();
+      if (query.trim()) {
+        searchHistory = await api.getSearchHistory();
+      }
       if (hits.length > 0) {
         await selectHitForPreview(hits[0]);
       } else {
         activeHit = null;
         previewDoc = null;
+        previewImageUrl = null;
       }
     } catch (e: any) {
       bannerError = errorReason(String(e));
@@ -333,10 +395,32 @@
     }
   }
 
+  async function loadPreviewImage(fileId: number, pageNo: number) {
+    previewImageLoading = true;
+    previewImageError = false;
+    try {
+      previewImageUrl = await api.getPagePreviewImage(fileId, pageNo);
+    } catch {
+      previewImageUrl = null;
+      previewImageError = true;
+    } finally {
+      previewImageLoading = false;
+    }
+  }
+
   async function selectHitForPreview(hit: SearchHit) {
     activeHit = hit;
     previewLoading = true;
     activeMatchIdx = 0;
+    previewPageNo = hit.first_page_no || 1;
+    previewImageUrl = null;
+    previewImageError = false;
+
+    const canVisual = IMAGE_PREVIEW_EXTS.has(hit.ext.toLowerCase());
+    if (!canVisual) {
+      previewMode = "text";
+    }
+
     try {
       previewDoc = await api.getDocumentText({
         fileId: hit.file_id,
@@ -348,6 +432,24 @@
       previewDoc = null;
     } finally {
       previewLoading = false;
+    }
+
+    if (canVisual && (previewMode === "image" || previewMode === "both")) {
+      await loadPreviewImage(hit.file_id, previewPageNo);
+    }
+  }
+
+  async function changePreviewMode(next: "text" | "image" | "both") {
+    previewMode = next;
+    if (activeHit && (next === "image" || next === "both") && !previewImageUrl && !previewImageLoading) {
+      await loadPreviewImage(activeHit.file_id, previewPageNo);
+    }
+  }
+
+  async function changePreviewPage(pageNo: number) {
+    previewPageNo = pageNo;
+    if (activeHit && (previewMode === "image" || previewMode === "both")) {
+      await loadPreviewImage(activeHit.file_id, pageNo);
     }
   }
 
@@ -387,12 +489,12 @@
   }
 
   async function handleStartExport(keepStructure: boolean) {
-    if (!activeFolder || !exportDest) return;
+    if (!exportDest) return;
     exporting = true;
     exportSummary = null;
     try {
       const summary = await api.exportFiles({
-        folderId: activeFolder.id,
+        folderId: searchAllFolders ? null : (activeFolder?.id ?? null),
         fileIds: exportTargetIds,
         destination: exportDest,
         keepStructure,
@@ -408,11 +510,40 @@
     }
   }
 
+  async function handleExportCsv() {
+    bannerError = null;
+    bannerNotice = null;
+    try {
+      const count = await api.exportResultsCsv(buildSearchParams(100_000));
+      if (count !== null) {
+        bannerNotice = fmt(AR.exportCsvDone, { n: count });
+      }
+    } catch (e: any) {
+      bannerError = errorReason(String(e));
+    }
+  }
+
+  async function openDuplicates(all: boolean) {
+    duplicatesAllFolders = all;
+    showDuplicates = true;
+    duplicatesLoading = true;
+    try {
+      duplicateGroups = await api.listDuplicates(all ? null : (activeFolder?.id ?? null));
+    } catch {
+      duplicateGroups = [];
+    } finally {
+      duplicatesLoading = false;
+    }
+  }
+
   async function handleSaveSettings(next: AppSettings) {
     await api.setSettings(next);
     settings = next;
     applyTheme(next.theme);
-    if (committedQuery.trim()) {
+    if (activeFolder) {
+      await api.watchFolder(next.auto_watch ? activeFolder.id : null);
+    }
+    if (committedQuery.trim() || onlyLowConfidence) {
       await runSearch();
     }
   }
@@ -447,10 +578,13 @@
             <span class="badge danger">{AR.unreadable}: {failedFiles.length}</span>
           </button>
         {/if}
+        <button class="small" onclick={() => openDuplicates(searchAllFolders)}>
+          {AR.duplicates}
+        </button>
         <button class="small" onclick={() => activeFolder && startIndexing(activeFolder.id)}>
           {AR.refresh}
         </button>
-        <button class="small" onclick={() => (activeFolder = null)}>{AR.changeFolder}</button>
+        <button class="small" onclick={leaveActiveFolder}>{AR.changeFolder}</button>
         <button class="small" onclick={() => (showSettings = true)}>{AR.settings}</button>
       </div>
     </header>
@@ -469,6 +603,13 @@
       </div>
     {/if}
 
+    {#if bannerNotice}
+      <div class="banner-warn" style="border-radius:0; display:flex; justify-content:space-between; align-items:center;">
+        <span>{bannerNotice}</span>
+        <button class="ghost small" onclick={() => (bannerNotice = null)}>{AR.close}</button>
+      </div>
+    {/if}
+
     <section class="search-section" aria-label={AR.searchButton}>
       <form
         class="search-row"
@@ -482,10 +623,38 @@
           class="search-input"
           type="search"
           placeholder={AR.searchPlaceholder}
+          title={AR.searchExcludeHint}
           bind:value={query}
         />
         <button type="submit" class="primary" disabled={searching}>{AR.searchButton}</button>
       </form>
+
+      {#if searchHistory.length > 0}
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.35rem; font-size:0.84rem;">
+          <span class="muted">{AR.recentSearches}</span>
+          {#each searchHistory.slice(0, 8) as h (h)}
+            <button
+              class="small ghost"
+              style="border:1px solid var(--border); padding-block:0.1rem; padding-inline:0.5rem;"
+              onclick={() => {
+                query = h;
+                runSearch();
+              }}
+            >
+              {h}
+            </button>
+          {/each}
+          <button
+            class="small ghost muted"
+            onclick={async () => {
+              await api.clearSearchHistory();
+              searchHistory = [];
+            }}
+          >
+            {AR.clearHistory}
+          </button>
+        </div>
+      {/if}
 
       <div class="filters-row">
         <select bind:value={mode} onchange={runSearch} aria-label="طريقة البحث">
@@ -520,12 +689,24 @@
           placeholder={AR.subfolderPlaceholder}
           bind:value={subfolder}
           onchange={runSearch}
-          style="inline-size:11rem;"
+          style="inline-size:10rem;"
         />
 
         <label class="checkbox-label">
           <input type="checkbox" bind:checked={searchFilenames} onchange={runSearch} />
           <span>{AR.searchFilenames}</span>
+        </label>
+
+        {#if folders.length > 1}
+          <label class="checkbox-label">
+            <input type="checkbox" bind:checked={searchAllFolders} onchange={runSearch} />
+            <span>{AR.searchAllFolders}</span>
+          </label>
+        {/if}
+
+        <label class="checkbox-label">
+          <input type="checkbox" bind:checked={onlyLowConfidence} onchange={runSearch} />
+          <span>{AR.onlyLowConfidence}</span>
         </label>
       </div>
     </section>
@@ -558,10 +739,13 @@
           bind:clientHeight={listHeight}
           onscroll={(e) => (listScrollTop = e.currentTarget.scrollTop)}
         >
-          {#if !committedQuery.trim()}
-            <div class="empty-state">{AR.startSearchingHint}</div>
+          {#if !committedQuery.trim() && !onlyLowConfidence}
+            <div class="empty-state">
+              <div>{AR.startSearchingHint}</div>
+              <div class="muted" style="font-size:0.86rem; margin-block-start:0.35rem;">{AR.searchExcludeHint}</div>
+            </div>
           {:else if hits.length === 0 && !searching}
-            <div class="empty-state">{fmt(AR.noResults, { q: committedQuery })}</div>
+            <div class="empty-state">{fmt(AR.noResults, { q: committedQuery || AR.onlyLowConfidence })}</div>
           {:else}
             {#if visibleRange.start > 0}
               <div style="block-size:{visibleRange.start * ROW_ESTIMATE}px; flex-shrink:0;"></div>
@@ -584,6 +768,9 @@
                     />
                     <span class="result-name"><bdi>{hit.file_name}</bdi></span>
                     <span class="badge"><bdi>{hit.ext.toUpperCase()}</bdi></span>
+                    {#if searchAllFolders}
+                      <span class="badge"><bdi>{hit.folder_name}</bdi></span>
+                    {/if}
                   </div>
                   <div style="display:flex; align-items:center; gap:0.35rem; flex-shrink:0;">
                     {#if hit.low_confidence}
@@ -658,8 +845,42 @@
               <span class="muted">{AR.showPreview}</span>
             {/if}
           </div>
-          <div style="display:flex; gap:0.35rem;">
-            {#if previewDoc}
+          <div style="display:flex; flex-wrap:wrap; gap:0.35rem; align-items:center;">
+            {#if supportsVisualPreview}
+              <button
+                class="small"
+                class:primary={previewMode === "text"}
+                onclick={() => changePreviewMode("text")}
+              >
+                {AR.previewText}
+              </button>
+              <button
+                class="small"
+                class:primary={previewMode === "image"}
+                onclick={() => changePreviewMode("image")}
+              >
+                {AR.previewImage}
+              </button>
+              <button
+                class="small"
+                class:primary={previewMode === "both"}
+                onclick={() => changePreviewMode("both")}
+              >
+                {AR.previewBoth}
+              </button>
+            {/if}
+            {#if previewDoc && previewDoc.pages.length > 1 && (previewMode === "image" || previewMode === "both")}
+              <select
+                value={previewPageNo}
+                onchange={(e) => changePreviewPage(Number(e.currentTarget.value))}
+                style="font-size:0.85rem; padding-block:0.2rem;"
+              >
+                {#each previewDoc.pages as p (p.page_no)}
+                  <option value={p.page_no}>{fmt(AR.pageLabel, { n: p.page_no })}</option>
+                {/each}
+              </select>
+            {/if}
+            {#if previewDoc && previewMode !== "image"}
               <button class="small" onclick={() => jumpMatch(-1)}>{AR.prevMatch}</button>
               <button class="small" onclick={() => jumpMatch(1)}>{AR.nextMatch}</button>
             {/if}
@@ -672,26 +893,46 @@
         <div class="preview-body doc-text" bind:this={previewBodyEl}>
           {#if !activeHit}
             <div class="empty-state">{AR.previewEmpty}</div>
-          {:else if previewLoading}
-            <div class="empty-state">...</div>
-          {:else if previewDoc}
-            {#each previewDoc.pages as p (p.page_no)}
-              <div class="page-divider">
-                <span>{fmt(AR.pageLabel, { n: p.page_no })}</span>
-                {#if p.source === "ocr" && p.confidence !== null && p.confidence < 70}
-                  <span class="badge warn">{AR.lowConfidence}</span>
+          {:else}
+            {#if supportsVisualPreview && (previewMode === "image" || previewMode === "both")}
+              <div style="margin-block-end:1rem; text-align:center;">
+                {#if previewImageLoading}
+                  <div class="muted" style="padding:1rem;">{AR.loadingImage}</div>
+                {:else if previewImageError}
+                  <div class="muted" style="padding:1rem;">{AR.previewImageError}</div>
+                {:else if previewImageUrl}
+                  <img
+                    src={previewImageUrl}
+                    alt={activeHit.file_name}
+                    style="max-inline-size:100%; block-size:auto; border:1px solid var(--border); border-radius:var(--radius); background:#fff;"
+                  />
                 {/if}
               </div>
-              <div>
-                {#each p.segments as seg}
-                  {#if seg.highlighted}
-                    <mark>{seg.text}</mark>
-                  {:else}
-                    {seg.text}
-                  {/if}
+            {/if}
+
+            {#if previewMode !== "image"}
+              {#if previewLoading}
+                <div class="empty-state">...</div>
+              {:else if previewDoc}
+                {#each previewDoc.pages as p (p.page_no)}
+                  <div class="page-divider">
+                    <span>{fmt(AR.pageLabel, { n: p.page_no })}</span>
+                    {#if p.source === "ocr" && p.confidence !== null && p.confidence < 70}
+                      <span class="badge warn">{AR.lowConfidence}</span>
+                    {/if}
+                  </div>
+                  <div>
+                    {#each p.segments as seg}
+                      {#if seg.highlighted}
+                        <mark>{seg.text}</mark>
+                      {:else}
+                        {seg.text}
+                      {/if}
+                    {/each}
+                  </div>
                 {/each}
-              </div>
-            {/each}
+              {/if}
+            {/if}
           {/if}
         </div>
       </aside>
@@ -714,7 +955,7 @@
             <span
               class="muted"
               title={scanProgress.current_file}
-              style="display:inline-flex; align-items:center; gap:0.3rem; max-inline-size:26rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
+              style="display:inline-flex; align-items:center; gap:0.3rem; max-inline-size:24rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
             >
               <span>{AR.readingNow}</span>
               <bdi style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{scanProgress.current_file}</bdi>
@@ -755,6 +996,9 @@
       </div>
 
       <div class="export-actions">
+        <button disabled={hits.length === 0} onclick={handleExportCsv}>
+          {AR.exportCsv}
+        </button>
         <button
           disabled={selectedIds.size === 0}
           onclick={() => openExportDialog(Array.from(selectedIds))}
@@ -786,6 +1030,18 @@
   />
 {/if}
 
+{#if showDuplicates}
+  <DuplicatesDialog
+    groups={duplicateGroups}
+    loading={duplicatesLoading}
+    allFolders={duplicatesAllFolders}
+    onToggleScope={(all) => openDuplicates(all)}
+    onOpenFile={(id) => api.openFile(id)}
+    onRevealFile={(id) => api.revealFile(id)}
+    onClose={() => (showDuplicates = false)}
+  />
+{/if}
+
 {#if showSettings}
   <SettingsDialog
     {settings}
@@ -794,12 +1050,14 @@
     onOpenDataLocation={() => api.openDataLocation()}
     onExportIndex={handleExportIndex}
     onImportIndex={handleImportIndex}
+    onCompactIndex={handleCompactIndex}
     onClearIndex={async () => {
       await api.clearIndex();
       hits = [];
       totalFiles = 0;
       activeHit = null;
       previewDoc = null;
+      previewImageUrl = null;
       failedFiles = [];
       folders = await api.listFolders();
     }}

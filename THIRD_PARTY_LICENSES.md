@@ -43,6 +43,8 @@ Bahith links only permissive, non-copyleft libraries (no GPL/AGPL dependencies, 
 | `tauri-plugin-dialog` | 2.9.0 | Apache-2.0 OR MIT |
 | `tauri-plugin-opener` | 2.7.3 | Apache-2.0 OR MIT |
 | `dirs` | 6.0.0 | MIT OR Apache-2.0 |
+| `notify` | 9.0.1 | CC0-1.0 |
+| `base64` | 0.23.1 | MIT OR Apache-2.0 |
 
 ## Direct JavaScript Packages
 | Package | License |
