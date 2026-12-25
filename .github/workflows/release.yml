@@ -47,6 +47,14 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
+      - name: Cache PDFium & tessdata
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/tessdata
+            resources/pdfium
+          key: resources-win-x64-${{ hashFiles('scripts/fetch-resources.py') }}
+
       - name: Fetch pinned PDFium & tessdata
         run: python scripts/fetch-resources.py --target win-x64
 
@@ -206,6 +214,14 @@ jobs:
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
+
+      - name: Cache PDFium & tessdata
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/tessdata
+            resources/pdfium
+          key: resources-linux-x64-${{ hashFiles('scripts/fetch-resources.py') }}
 
       - name: Fetch pinned PDFium & tessdata
         run: python3 scripts/fetch-resources.py --target linux-x64

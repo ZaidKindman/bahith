@@ -11,6 +11,8 @@ import platform
 import shutil
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -19,27 +21,27 @@ TESSDATA_TAG = "4.1.0"
 
 TESSDATA_FILES = {
     "best/ara.traineddata": (
-        f"https://github.com/tesseract-ocr/tessdata_best/raw/{TESSDATA_TAG}/ara.traineddata",
+        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/{TESSDATA_TAG}/ara.traineddata",
         "ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896",
     ),
     "best/eng.traineddata": (
-        f"https://github.com/tesseract-ocr/tessdata_best/raw/{TESSDATA_TAG}/eng.traineddata",
+        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/{TESSDATA_TAG}/eng.traineddata",
         "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba",
     ),
     "best/osd.traineddata": (
-        f"https://github.com/tesseract-ocr/tessdata_best/raw/{TESSDATA_TAG}/osd.traineddata",
+        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/{TESSDATA_TAG}/osd.traineddata",
         "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
     ),
     "fast/ara.traineddata": (
-        f"https://github.com/tesseract-ocr/tessdata_fast/raw/{TESSDATA_TAG}/ara.traineddata",
+        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/{TESSDATA_TAG}/ara.traineddata",
         "e3206d3dc87fd50c24a0fb9f01838615911d25168f4e64415244b67d2bb3e729",
     ),
     "fast/eng.traineddata": (
-        f"https://github.com/tesseract-ocr/tessdata_fast/raw/{TESSDATA_TAG}/eng.traineddata",
+        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/{TESSDATA_TAG}/eng.traineddata",
         "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
     ),
     "fast/osd.traineddata": (
-        f"https://github.com/tesseract-ocr/tessdata_fast/raw/{TESSDATA_TAG}/osd.traineddata",
+        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/{TESSDATA_TAG}/osd.traineddata",
         "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
     ),
 }
@@ -84,11 +86,24 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def download(url: str, dest: Path) -> None:
+def download(url: str, dest: Path, max_attempts: int = 6) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "bahith-build/0.1"})
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as out:
-        shutil.copyfileobj(r, out)
+    last_err: Exception | None = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "bahith-build/0.1"})
+            with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as out:
+                shutil.copyfileobj(r, out)
+            return
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as err:
+            last_err = err
+            dest.unlink(missing_ok=True)
+            if attempt == max_attempts:
+                break
+            wait = min(3 * (2 ** (attempt - 1)), 30)
+            print(f"[retry {attempt}/{max_attempts}] {url} failed ({err}); waiting {wait}s...")
+            time.sleep(wait)
+    raise RuntimeError(f"Failed to download {url} after {max_attempts} attempts: {last_err}")
 
 
 def detect_target() -> str:
