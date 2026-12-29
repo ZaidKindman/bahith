@@ -18,12 +18,16 @@ from pathlib import Path
 
 PDFIUM_TAG = "chromium/8230"
 TESSDATA_TAG = "4.1.0"
+# Shreeshrii/tessdata_arabic (fine-tuned from Apache-2.0 tessdata_best/script/Arabic.traineddata
+# to support all 10 Arabic-Indic digits ٠-٩ alongside Arabic text & Western digits 0-9).
+ARA_DIGITS_COMMIT = "731b3c702f5e6a20aa72d52320c4c459cd7e16bf"
+ARA_DIGITS_URL = (
+    f"https://raw.githubusercontent.com/Shreeshrii/tessdata_arabic/{ARA_DIGITS_COMMIT}/ara-Amiri.traineddata"
+)
+ARA_DIGITS_SHA256 = "327fcc6f3dc1de20dddd452d038005bd3e2e27f8d88b4a4fe772bce4ec7b2b44"
 
 TESSDATA_FILES = {
-    "best/ara.traineddata": (
-        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/{TESSDATA_TAG}/ara.traineddata",
-        "ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896",
-    ),
+    "best/ara.traineddata": (ARA_DIGITS_URL, ARA_DIGITS_SHA256),
     "best/eng.traineddata": (
         f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/{TESSDATA_TAG}/eng.traineddata",
         "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba",
@@ -32,17 +36,10 @@ TESSDATA_FILES = {
         f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/{TESSDATA_TAG}/osd.traineddata",
         "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
     ),
-    "fast/ara.traineddata": (
-        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/{TESSDATA_TAG}/ara.traineddata",
-        "e3206d3dc87fd50c24a0fb9f01838615911d25168f4e64415244b67d2bb3e729",
-    ),
+    "fast/ara.traineddata": (ARA_DIGITS_URL, ARA_DIGITS_SHA256),
     "fast/eng.traineddata": (
         f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/{TESSDATA_TAG}/eng.traineddata",
         "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
-    ),
-    "fast/osd.traineddata": (
-        f"https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/{TESSDATA_TAG}/osd.traineddata",
-        "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
     ),
 }
 
@@ -127,10 +124,17 @@ def main() -> None:
     res = repo_root / "resources"
 
     # 1. Tessdata
+    verified_by_sha: dict[str, Path] = {}
     for rel, (url, expected) in TESSDATA_FILES.items():
         dest = res / "tessdata" / rel
         if dest.exists() and sha256_file(dest) == expected:
             print(f"[ok] tessdata/{rel}")
+            verified_by_sha[expected] = dest
+            continue
+        if expected in verified_by_sha:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(verified_by_sha[expected], dest)
+            print(f"[copied] tessdata/{rel}")
             continue
         print(f"[dl] tessdata/{rel}")
         download(url, dest)
@@ -138,6 +142,7 @@ def main() -> None:
         if actual != expected:
             dest.unlink(missing_ok=True)
             raise SystemExit(f"SHA-256 mismatch for {rel}: expected {expected}, got {actual}")
+        verified_by_sha[expected] = dest
         print(f"[verified] tessdata/{rel}")
 
     # 2. PDFium

@@ -73,6 +73,9 @@ fn normalize_digit(c: char) -> char {
         '\u{0660}'..='\u{0669}' => char::from_u32(('0' as u32) + (c as u32 - 0x0660)).unwrap_or(c),
         // Extended Arabic-Indic / Persian (۰-۹)
         '\u{06F0}'..='\u{06F9}' => char::from_u32(('0' as u32) + (c as u32 - 0x06F0)).unwrap_or(c),
+        // Arabic decimal separator (٫) and thousands separator (٬)
+        '\u{066B}' => '.',
+        '\u{066C}' => ',',
         _ => c,
     }
 }
@@ -207,9 +210,11 @@ mod tests {
     #[test]
     fn rule5_digits_normalization() {
         assert_eq!(
-            normalize("عام ٢٠٢٦ ورقم ۰۱۲۳۴۵۶۷۸۹"),
-            "عام 2026 ورقم 0123456789"
+            normalize("عام ٢٠٢٦ ورقم ۰۱۲۳۴۵۶۷۸۹ ومبلغ ١٥٠٬٠٠٠٫٥٠"),
+            "عام 2026 ورقم 0123456789 ومبلغ 150,000.50"
         );
+        assert_eq!(normalize("١٢٫٥"), normalize("12.5"));
+        assert_eq!(normalize_light("١٥٠٬٠٠٠"), normalize_light("150,000"));
     }
 
     #[test]

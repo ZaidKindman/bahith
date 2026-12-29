@@ -8,7 +8,8 @@ Bahith links only permissive, non-copyleft libraries (no GPL/AGPL dependencies, 
 | PDFium (`bblanchon/pdfium-binaries`) | `chromium/8230` | BSD-3-Clause / Apache-2.0 |
 | Tesseract OCR (statically built via `xberg-tesseract`) | 5.x | Apache-2.0 |
 | Leptonica (statically built via `xberg-tesseract`) | 1.8x | BSD-2-Clause |
-| Tesseract `tessdata_best` & `tessdata_fast` (`ara`, `eng`, `osd`) | `4.1.0` | Apache-2.0 |
+| Tesseract `tessdata_best` & `tessdata_fast` (`eng`, `osd`) | `4.1.0` | Apache-2.0 |
+| Arabic Tesseract LSTM (`Shreeshrii/tessdata_arabic` `ara-Amiri.traineddata`, fine-tuned from `tessdata_best/script/Arabic.traineddata` for full `٠-٩` Arabic-Indic digit support) | commit `731b3c7` | Apache-2.0 (derived from `tessdata_best`) |
 | SQLite (bundled amalgamation via `rusqlite`) | 3.x | Public Domain |
 
 ## Bundled Fonts

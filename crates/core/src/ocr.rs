@@ -68,8 +68,18 @@ impl TesseractOcrEngine {
     }
 
     fn detect_orientation(&self, gray: &GrayImage) -> Option<i32> {
+        let osd_dir = if self.tessdata_dir.join("osd.traineddata").exists() {
+            self.tessdata_dir.clone()
+        } else {
+            let best_sibling = self
+                .tessdata_dir
+                .parent()
+                .map(|p| p.join("best"))
+                .filter(|p| p.join("osd.traineddata").exists())?;
+            prepare_tesseract_datapath(&best_sibling, OcrQuality::Accurate)
+        };
         let osd = TesseractAPI::new().ok()?;
-        osd.init(&self.tessdata_dir, "osd").ok()?;
+        osd.init(&osd_dir, "osd").ok()?;
         let (w, h) = gray.dimensions();
         osd.set_image(gray.as_raw(), w as i32, h as i32, 1, w as i32)
             .ok()?;
@@ -91,12 +101,13 @@ impl TesseractOcrEngine {
         api.set_image(gray.as_raw(), w as i32, h as i32, 1, w as i32)
             .map_err(|e| CoreError::Corrupt(format!("tesseract set_image failed: {e}")))?;
         let _ = api.set_source_resolution(if self.low_end_mode { 150 } else { 300 });
-        let text = api
+        let raw_text = api
             .get_utf8_text()
             .map_err(|e| CoreError::Corrupt(format!("tesseract get_utf8_text failed: {e}")))?;
+        let text = fix_arabic_indic_zero_dots(raw_text.trim());
         let conf = api.mean_text_conf().unwrap_or(0) as f32;
         Ok(OcrPage {
-            text: text.trim().to_string(),
+            text,
             confidence: conf.clamp(0.0, 100.0),
         })
     }
@@ -177,6 +188,62 @@ impl OcrEngine for TesseractOcrEngine {
     }
 }
 
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200E}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{061C}'
+    )
+}
+
+fn is_arabic_indic_digit(c: char) -> bool {
+    matches!(c, '\u{0660}'..='\u{0669}' | '\u{06F0}'..='\u{06F9}')
+}
+
+/// OCR post-processing for leading Arabic-Indic zero (`٠`):
+/// In Arabic typography `٠` is rendered as a centered dot, so Tesseract can read a leading
+/// `٠` before Arabic-Indic digits (e.g. phone numbers `٠٧٧٠١٢٣٤٥٦٧` or dates `٢٠٢٦/٠٥/٠٩`)
+/// as `.` (`.٧٧٠١٢٣٤٥٦٧`). Replace `.`/`·`/`•` with `٠` ONLY when immediately followed by
+/// an Arabic-Indic digit and NOT preceded by a digit or letter (so decimals like `١٢.٥` and
+/// sentence periods like `المستودعات. ١٢٣` remain completely untouched).
+pub(crate) fn fix_arabic_indic_zero_dots(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len() + 8);
+    let mut prev_non_bidi: Option<char> = None;
+
+    for (i, &ch) in chars.iter().enumerate() {
+        if matches!(ch, '.' | '·' | '•') {
+            let next_non_bidi = chars[i + 1..]
+                .iter()
+                .copied()
+                .find(|&c| !is_bidi_control(c));
+            let immediately_followed_by_indic =
+                chars.get(i + 1).copied().is_some_and(is_arabic_indic_digit)
+                    || (chars.get(i + 1).copied().is_some_and(is_bidi_control)
+                        && next_non_bidi.is_some_and(is_arabic_indic_digit));
+            let preceded_by_boundary = match prev_non_bidi {
+                None => true,
+                Some(p) => {
+                    p.is_whitespace()
+                        || matches!(
+                            p,
+                            ':' | '/' | '-' | '(' | '[' | '،' | ',' | ';' | '=' | '+' | '"'
+                        )
+                }
+            };
+            if immediately_followed_by_indic && preceded_by_boundary {
+                out.push('٠');
+                prev_non_bidi = Some('٠');
+                continue;
+            }
+        }
+        out.push(ch);
+        if !is_bidi_control(ch) {
+            prev_non_bidi = Some(ch);
+        }
+    }
+    out
+}
+
 fn downscale_if_larger(gray: &GrayImage, max_side: u32) -> GrayImage {
     let (w, h) = gray.dimensions();
     let longest = w.max(h);
@@ -234,8 +301,9 @@ pub fn preprocess_for_ocr_with_limit(image: &DynamicImage, max_side: u32) -> Gra
     } else {
         imageops::FilterType::Lanczos3
     };
-    if longest > 0 && longest < 1000 {
-        let scale = (2.0_f32).min(max_side as f32 / longest as f32);
+    if longest > 0 && longest < 800 {
+        let cap = 1400.min(max_side) as f32;
+        let scale = (2.0_f32).min(cap / longest as f32);
         let nw = ((w as f32) * scale).round() as u32;
         let nh = ((h as f32) * scale).round() as u32;
         imageops::resize(&gray, nw, nh, filter)
@@ -279,8 +347,6 @@ pub fn locate_tessdata_dir(
             candidates.push(exe_dir.join("../Resources/tessdata").join(sub));
         }
     }
-    #[cfg(target_os = "linux")]
-    candidates.push(PathBuf::from("/usr/lib/Bahith/tessdata").join(sub));
     candidates.push(PathBuf::from("resources/tessdata").join(sub));
     candidates.push(PathBuf::from("../../resources/tessdata").join(sub));
     if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
@@ -290,6 +356,8 @@ pub fn locate_tessdata_dir(
                 .join(sub),
         );
     }
+    #[cfg(target_os = "linux")]
+    candidates.push(PathBuf::from("/usr/lib/Bahith/tessdata").join(sub));
 
     for dir in candidates {
         let clean = crate::normalize_host_path(&dir);
@@ -552,6 +620,129 @@ mod tests {
                 ca_l >= 80.0,
                 "low-end char accuracy too low on {name}: {ca_l:.2}%"
             );
+        }
+    }
+
+    #[test]
+    fn fix_arabic_indic_zero_dots_handles_phones_and_dates_without_breaking_decimals() {
+        assert_eq!(
+            fix_arabic_indic_zero_dots("رقم الهاتف: \u{200E}.٧٧٠١٢٣٤٥٦٧\u{200F}"),
+            "رقم الهاتف: \u{200E}٠٧٧٠١٢٣٤٥٦٧\u{200F}"
+        );
+        assert_eq!(
+            fix_arabic_indic_zero_dots("تاريخ ٢٠٢٦/.٥/.٩"),
+            "تاريخ ٢٠٢٦/٠٥/٠٩"
+        );
+        // Decimals and sentence-ending periods must remain untouched
+        assert_eq!(fix_arabic_indic_zero_dots("المبلغ ١٢.٥٠"), "المبلغ ١٢.٥٠");
+        assert_eq!(
+            fix_arabic_indic_zero_dots("Value 0.5 and .5"),
+            "Value 0.5 and .5"
+        );
+        assert_eq!(
+            fix_arabic_indic_zero_dots("لإدارة المشتريات والمستودعات. ١٢٣"),
+            "لإدارة المشتريات والمستودعات. ١٢٣"
+        );
+    }
+
+    #[test]
+    fn arabic_indic_digits_ocr_and_bidirectional_search_parity() {
+        use crate::search::{QueryMode, SearchQuery, SortBy, search_folder};
+
+        let eval_img = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/ocr_eval/arabic_indic_digits.png");
+        let tmp = tempfile::tempdir().unwrap();
+        let img_path = tmp.path().join("فاتورة_٢٠٢٦.png");
+        std::fs::copy(&eval_img, &img_path).unwrap();
+
+        for (label, low_end) in [("accurate", false), ("low_end", true)] {
+            let engine = TesseractOcrEngine::new_with_options(OcrQuality::Accurate, None, low_end)
+                .expect("bundled Arabic-Indic tessdata should load");
+            let mut db = Database::open_in_memory().unwrap();
+            let folder_id = db
+                .upsert_folder(&tmp.path().to_string_lossy(), None, now_unix_secs())
+                .unwrap();
+            let stats = index_folder_in_process(
+                &mut db,
+                folder_id,
+                tmp.path(),
+                &ScanOptions::default(),
+                &ExtractOptions {
+                    low_end_mode: low_end,
+                    ..ExtractOptions::default()
+                },
+                Some(&engine),
+            )
+            .unwrap();
+            assert_eq!(stats.extracted, 1, "{label} should extract digit image");
+            let doc_id = db.list_folder_files(folder_id).unwrap()[0]
+                .document_id
+                .unwrap();
+            let extracted_pages = db.get_document_pages(doc_id).unwrap();
+            let full_raw = extracted_pages
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let full_norm = extracted_pages
+                .iter()
+                .map(|p| p.norm_text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            eprintln!("[DIGITS_OCR {label}] raw={full_raw:?}\nnorm={full_norm:?}");
+
+            let pairs = [
+                ("54321", "٥٤٣٢١"),
+                ("2026/12/29", "٢٠٢٦/١٢/٢٩"),
+                ("150000", "١٥٠٠٠٠"),
+                ("07701234567", "٠٧٧٠١٢٣٤٥٦٧"),
+                ("1234567890", "١٢٣٤٥٦٧٨٩٠"),
+                ("9876543210", "٩٨٧٦٥٤٣٢١٠"),
+                ("4089", "٤٠٨٩"),
+                ("2025", "٢٠٢٥"),
+            ];
+
+            for (en_q, ar_q) in pairs {
+                for exact_letters in [false, true] {
+                    let mk = |q: &str| SearchQuery {
+                        folder_id: Some(folder_id),
+                        query: q.to_string(),
+                        mode: QueryMode::Phrase,
+                        search_filenames: true,
+                        exact_letters,
+                        only_low_confidence: false,
+                        file_types: vec![],
+                        subfolder: None,
+                        modified_after_ns: None,
+                        modified_before_ns: None,
+                        sort: SortBy::Relevance,
+                        limit: 20,
+                        offset: 0,
+                    };
+                    let r_en = search_folder(&db, &mk(en_q)).unwrap();
+                    let r_ar = search_folder(&db, &mk(ar_q)).unwrap();
+                    assert_eq!(
+                        r_en.total_files, 1,
+                        "[{label} exact={exact_letters}] English query '{en_q}' missed Arabic-Indic OCR image"
+                    );
+                    assert_eq!(
+                        r_ar.total_files, 1,
+                        "[{label} exact={exact_letters}] Arabic-Indic query '{ar_q}' missed Arabic-Indic OCR image"
+                    );
+                    assert_eq!(
+                        r_en.hits[0].file_id, r_ar.hits[0].file_id,
+                        "[{label}] English '{en_q}' and Arabic '{ar_q}' returned different files"
+                    );
+                    assert_eq!(
+                        r_en.hits[0].match_count, r_ar.hits[0].match_count,
+                        "[{label}] English '{en_q}' and Arabic '{ar_q}' match counts differed"
+                    );
+                    assert!(
+                        r_en.hits[0].snippet.iter().any(|s| s.highlighted),
+                        "[{label}] snippet should highlight matched Arabic-Indic digits for '{en_q}'"
+                    );
+                }
+            }
         }
     }
 }

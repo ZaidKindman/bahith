@@ -26,3 +26,7 @@
 
 ### License Compliance
 - All direct dependencies use permissive licenses (MIT, Apache-2.0, BSD-2/3-Clause, CC0-1.0, Unlicense). No Kreuzberg 4.x packages and no GPL/AGPL libraries are linked into the application.
+
+## Arabic-Indic Digits (٠-٩) OCR Model Upgrade
+- **Observation**: Upstream `tesseract-ocr/tessdata_best/ara.traineddata` (4.1.0) only includes `٠` and `١` (2/10) in its LSTM `unicharset` and omits `٢٣٤٥٦٧٨٩` completely, causing all Arabic-Indic numerals in scanned images/PDFs to be misread as Latin letters or garbled digits.
+- **Decision**: Switch `best/ara.traineddata` and `fast/ara.traineddata` in `scripts/fetch-resources.py` to pinned `Shreeshrii/tessdata_arabic@731b3c702f5e6a20aa72d52320c4c459cd7e16bf/ara-Amiri.traineddata` (9.2 MB, fine-tuned from Apache-2.0 `tessdata_best/script/Arabic.traineddata` with full 10/10 `٠-٩` unicharset and Arabic `word-dawg`), deduplicate `osd.traineddata` to `best/` only (saving 10.5 MB in installers), add leading-zero dot recovery (`fix_arabic_indic_zero_dots`) for Arabic phone/date zeros (`.٧٧٠...` → `٠٧٧٠...`), fold Arabic decimal/thousands separators (`٫` → `.`, `٬` → `,`) in `normalize.rs`, and bump `PIPELINE_VERSION = 3` so existing indexes automatically re-OCR cleanly.

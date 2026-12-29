@@ -9,7 +9,7 @@ pub mod scan;
 pub mod search;
 pub mod worker;
 
-pub const PIPELINE_VERSION: i64 = 2;
+pub const PIPELINE_VERSION: i64 = 3;
 
 /// Strip Windows extended-length verbatim path prefixes (`\\?\` and `\\?\UNC\`)
 /// that `std::fs::canonicalize` and Tauri's `resource_dir()` produce on Windows.

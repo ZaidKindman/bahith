@@ -104,7 +104,8 @@ jobs:
             (Resolve-Path "tests/fixtures/circular.pdf").Path,
             (Resolve-Path "tests/fixtures/scanned_doc.pdf").Path,
             (Resolve-Path "tests/fixtures/invoice_scan.png").Path,
-            (Resolve-Path "tests/fixtures/contract.docx").Path
+            (Resolve-Path "tests/fixtures/contract.docx").Path,
+            (Resolve-Path "tests/ocr_eval/arabic_indic_digits.png").Path
           )
 
           $psi = New-Object System.Diagnostics.ProcessStartInfo
