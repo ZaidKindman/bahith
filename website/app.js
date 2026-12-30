@@ -39,6 +39,10 @@
       const name = el.getAttribute("data-asset");
       el.setAttribute("href", `${repoUrl}/releases/latest/download/${name}`);
     });
+    document.querySelectorAll("[data-hw-asset]").forEach((el) => {
+      const name = el.getAttribute("data-hw-asset");
+      el.setAttribute("href", `${repoUrl}/releases/download/handwriting-pack/${name}`);
+    });
 
     const ua = (navigator.userAgent || "").toLowerCase();
     const primary = document.getElementById("primary-dl");

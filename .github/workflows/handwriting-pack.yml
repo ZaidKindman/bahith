@@ -1,0 +1,51 @@
+name: Build Offline Handwriting Packs
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "handwriting-pack*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-packs:
+    name: Build Handwriting Offline Packs (Windows & Linux)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Windows x64 & Linux x64 offline handwriting packs
+        run: |
+          mkdir -p pack-assets
+          python3 scripts/build-handwriting-pack.py \
+            --target windows-x64 \
+            --cache-dir hw-cache \
+            --output pack-assets/Bahith-handwriting-pack-windows-x64.zip
+          python3 scripts/build-handwriting-pack.py \
+            --target linux-x64 \
+            --cache-dir hw-cache \
+            --output pack-assets/Bahith-handwriting-pack-linux-x64.zip
+          cd pack-assets
+          sha256sum *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Handwriting Pack Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: handwriting-pack
+          name: "حزمة خط اليد الاختيارية (Offline Handwriting Pack)"
+          make_latest: false
+          files: pack-assets/*
+          body: |
+            ## حزمة خط اليد الاختيارية لتطبيق «باحث» (بدون إنترنت)
+
+            حزمة منفصلة اختيارية (~750 م.ب) تضيف قراءة النصوص العربية المكتوبة بخط اليد والمخطوطات محلياً بالكامل باستخدام نموذج **Nuqta-Arabic-OCR-0.8B (Apache-2.0)** ومحرك **llama.cpp (MIT)** دون زيادة حجم برنامج «باحث» الأساسي.
+
+            ### طريقة التثبيت (مرة واحدة فقط)
+            1. حمّل الحزمة المطابقة لنظام تشغيلك:
+               - **Windows (x64)**: `Bahith-handwriting-pack-windows-x64.zip`
+               - **Linux (x64)**: `Bahith-handwriting-pack-linux-x64.zip`
+            2. افتح تطبيق **باحث** ← **الإعدادات** ← قسم **حزمة خط اليد الاختيارية (بدون إنترنت)** ← اضغط **استيراد حزمة (.zip)** واختر الملف.
+            3. بعدها اضغط زر **قراءة بخط اليد** على أي صورة أو ملف PDF مكتوب بخط اليد.

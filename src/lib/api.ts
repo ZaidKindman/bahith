@@ -10,6 +10,8 @@ import type {
   ExportSummary,
   FailedFileRecord,
   FolderRecord,
+  HandwritingPackStatus,
+  HandwritingProgressPayload,
   IndexDonePayload,
   IndexTransferStats,
   QueryMode,
@@ -74,6 +76,14 @@ export const api = {
   revealFile: (fileId: number) => invoke<void>("reveal_file", { fileId }),
   reocrFile: (fileId: number) => invoke<void>("reocr_file", { fileId }),
 
+  getHandwritingPackStatus: () => invoke<HandwritingPackStatus>("get_handwriting_pack_status"),
+  importHandwritingPack: () => invoke<HandwritingPackStatus | null>("import_handwriting_pack"),
+  selectHandwritingPackFolder: () =>
+    invoke<HandwritingPackStatus | null>("select_handwriting_pack_folder"),
+  removeHandwritingPack: () => invoke<HandwritingPackStatus>("remove_handwriting_pack"),
+  handwritingOcrFile: (fileId: number) => invoke<number>("handwriting_ocr_file", { fileId }),
+  cancelHandwritingOcr: () => invoke<void>("cancel_handwriting_ocr"),
+
   chooseExportDestination: () => invoke<string | null>("choose_export_destination"),
   exportFiles: (params: {
     folderId: number | null;
@@ -101,4 +111,6 @@ export const api = {
     listen("file_failed", (e) => cb(e.payload as any)),
   onExportProgress: (cb: (p: ExportProgressPayload) => void): Promise<UnlistenFn> =>
     listen<ExportProgressPayload>("export_progress", (e) => cb(e.payload)),
+  onHandwritingProgress: (cb: (p: HandwritingProgressPayload) => void): Promise<UnlistenFn> =>
+    listen<HandwritingProgressPayload>("handwriting_progress", (e) => cb(e.payload)),
 };

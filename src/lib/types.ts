@@ -138,3 +138,21 @@ export interface CompactStats {
   bytes_before: number;
   bytes_after: number;
 }
+
+export interface HandwritingPackStatus {
+  installed: boolean;
+  ready: boolean;
+  managed: boolean;
+  pack_dir: string | null;
+  pack_id: string | null;
+  display_name: string | null;
+  model_name: string | null;
+  total_bytes: number;
+  missing_reason: string | null;
+}
+
+export interface HandwritingProgressPayload {
+  file_id: number;
+  page_no: number;
+  total_pages: number;
+}

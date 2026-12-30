@@ -12,6 +12,12 @@ Bahith links only permissive, non-copyleft libraries (no GPL/AGPL dependencies, 
 | Arabic Tesseract LSTM (`Shreeshrii/tessdata_arabic` `ara-Amiri.traineddata`, fine-tuned from `tessdata_best/script/Arabic.traineddata` for full `٠-٩` Arabic-Indic digit support) | commit `731b3c7` | Apache-2.0 (derived from `tessdata_best`) |
 | SQLite (bundled amalgamation via `rusqlite`) | 3.x | Public Domain |
 
+## Optional Separate Offline Pack (Not Bundled in Base Installer)
+| Component | Version | License |
+|---|---|---|
+| `llama.cpp` (`llama-mtmd-cli` prebuilt CPU runtime) | `b13837` | MIT |
+| `Nuqta-Arabic-OCR-0.8B-GGUF` (`SalahALHaismawi`) | `0.8B Q4_K_M` | Apache-2.0 |
+
 ## Bundled Fonts
 | Font | License |
 |---|---|

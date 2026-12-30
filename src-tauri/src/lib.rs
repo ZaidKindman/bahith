@@ -11,6 +11,11 @@ use bahith_core::export::{
 use bahith_core::extract::image_ext::render_image_preview_png_bytes;
 use bahith_core::extract::pdf::render_pdf_page_png_bytes;
 use bahith_core::extract::{ExtractOptions, extract_file_to_vec, is_supported_extension};
+use bahith_core::handwriting::{
+    HandwritingOptions, HandwritingPackStatus, HandwritingProgress, ResolvedHandwritingPack,
+    extract_file_with_handwriting, import_handwriting_pack_zip, inspect_handwriting_pack,
+    remove_managed_handwriting_pack,
+};
 use bahith_core::indexer::{IndexConfig, IndexControl, IndexEvent, index_folder_with_workers};
 use bahith_core::normalize::normalize;
 use bahith_core::ocr::{OcrQuality, TesseractOcrEngine};
@@ -87,6 +92,7 @@ pub struct AppState {
     pub index_control: Mutex<Option<Arc<IndexControl>>>,
     pub indexing_active: Arc<AtomicBool>,
     pub export_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    pub handwriting_cancel: Mutex<Option<Arc<AtomicBool>>>,
     watcher: Mutex<Option<ActiveWatcher>>,
 }
 
@@ -128,6 +134,26 @@ impl AppState {
 
     fn tessdata_dir(&self) -> Option<PathBuf> {
         self.resource_dir.as_ref().map(|r| r.join("tessdata"))
+    }
+
+    fn managed_handwriting_dir(&self) -> PathBuf {
+        PathBuf::from(&self.data_location.data_dir).join("handwriting-pack")
+    }
+
+    fn resolve_handwriting_pack(
+        &self,
+        db: &Database,
+    ) -> (HandwritingPackStatus, Option<ResolvedHandwritingPack>) {
+        if let Ok(Some(custom)) = db.get_setting("handwriting_pack_dir")
+            && !custom.trim().is_empty()
+        {
+            return inspect_handwriting_pack(Path::new(custom.trim()), false);
+        }
+        let managed = self.managed_handwriting_dir();
+        if managed.is_dir() {
+            return inspect_handwriting_pack(&managed, true);
+        }
+        (HandwritingPackStatus::not_installed(), None)
     }
 
     fn start_indexing_for_folder(&self, folder_id: i64, app: AppHandle) -> Result<(), String> {
@@ -1069,6 +1095,218 @@ async fn get_data_location(state: State<'_, AppState>) -> Result<DataLocationInf
 }
 
 #[tauri::command]
+async fn get_handwriting_pack_status(
+    state: State<'_, AppState>,
+) -> Result<HandwritingPackStatus, String> {
+    let db = state.open_db()?;
+    let (status, _) = state.resolve_handwriting_pack(&db);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn import_handwriting_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<HandwritingPackStatus>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Bahith Handwriting Pack", &["zip", "bahithpack"])
+        .blocking_pick_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let src = file_path.into_path().map_err(|_| "io_error".to_string())?;
+    let managed_dir = state.managed_handwriting_dir();
+    let db_path = state.db_path.clone();
+    let log_dir = PathBuf::from(&state.data_location.data_dir);
+
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        let status = import_handwriting_pack_zip(&src, &managed_dir).map_err(|e| {
+            let log_path = log_dir.join("bahith.log");
+            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
+                let _ = writeln!(f, "[{}] import_handwriting_pack: {}", now_unix_secs(), e);
+            }
+            match e {
+                bahith_core::error::CoreError::LimitExceeded(_) => "zip_bomb".to_string(),
+                bahith_core::error::CoreError::Corrupt(code)
+                    if matches!(
+                        code.as_str(),
+                        "wrong_platform"
+                            | "missing_runtime"
+                            | "missing_model"
+                            | "missing_mmproj"
+                            | "invalid_manifest"
+                            | "invalid_pack"
+                    ) =>
+                {
+                    code
+                }
+                bahith_core::error::CoreError::Io(_) => "io_error".to_string(),
+                _ => "invalid_pack".to_string(),
+            }
+        })?;
+        let db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        let _ = db.set_setting("handwriting_pack_dir", "");
+        Ok::<HandwritingPackStatus, String>(status)
+    })
+    .await
+    .map_err(|_| "io_error".to_string())??;
+
+    Ok(Some(status))
+}
+
+#[tauri::command]
+async fn select_handwriting_pack_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<HandwritingPackStatus>, String> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let dir = normalize_host_path(
+        &file_path
+            .into_path()
+            .map_err(|_| "folder_missing".to_string())?,
+    );
+    let (status, resolved) = inspect_handwriting_pack(&dir, false);
+    if resolved.is_none() {
+        return Err(status
+            .missing_reason
+            .unwrap_or_else(|| "invalid_pack".to_string()));
+    }
+    let db = state.open_db()?;
+    db.set_setting("handwriting_pack_dir", &dir.to_string_lossy())
+        .map_err(|_| "io_error".to_string())?;
+    Ok(Some(status))
+}
+
+#[tauri::command]
+async fn remove_handwriting_pack(
+    state: State<'_, AppState>,
+) -> Result<HandwritingPackStatus, String> {
+    if let Ok(guard) = state.handwriting_cancel.lock()
+        && let Some(flag) = guard.as_ref()
+    {
+        flag.store(true, Ordering::SeqCst);
+    }
+    let db = state.open_db()?;
+    let had_custom = db
+        .get_setting("handwriting_pack_dir")
+        .ok()
+        .flatten()
+        .is_some_and(|s| !s.trim().is_empty());
+    let _ = db.set_setting("handwriting_pack_dir", "");
+    if !had_custom {
+        let managed = state.managed_handwriting_dir();
+        let _ = remove_managed_handwriting_pack(&managed);
+    }
+    let (status, _) = state.resolve_handwriting_pack(&db);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn handwriting_ocr_file(
+    file_id: i64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let db = state.open_db()?;
+    let (_, resolved) = state.resolve_handwriting_pack(&db);
+    let Some(pack) = resolved else {
+        return Err("handwriting_not_installed".to_string());
+    };
+    let settings = state.load_settings(&db);
+    drop(db);
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = state.handwriting_cancel.lock() {
+        if let Some(prev) = guard.take() {
+            prev.store(true, Ordering::SeqCst);
+        }
+        *guard = Some(Arc::clone(&cancel));
+    }
+
+    let db_path = state.db_path.clone();
+    let pdfium_dir = state.pdfium_dir();
+    let log_dir = PathBuf::from(&state.data_location.data_dir);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut db = Database::open(&db_path).map_err(|_| "io_error".to_string())?;
+        let file = db
+            .get_file(file_id)
+            .map_err(|_| "io_error".to_string())?
+            .ok_or_else(|| "io_error".to_string())?;
+        let doc_id = file.document_id.ok_or_else(|| "corrupt".to_string())?;
+        let (abs_path, _) = resolve_file_abs_path(&db, file_id)?;
+        if !abs_path.exists() {
+            return Err("io_error".to_string());
+        }
+
+        let opts = HandwritingOptions {
+            low_end_mode: settings.low_end_mode,
+            pdfium_dir,
+            page_timeout_secs: 180,
+        };
+        let extracted =
+            extract_file_with_handwriting(&abs_path, &pack, &opts, Some(&cancel), |pg, tot| {
+                let _ = app.emit(
+                    "handwriting_progress",
+                    HandwritingProgress {
+                        file_id,
+                        page_no: pg,
+                        total_pages: tot,
+                    },
+                );
+            })
+            .map_err(|e| {
+                let log_path = log_dir.join("bahith.log");
+                if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
+                    let _ = writeln!(f, "[{}] handwriting_ocr_file: {}", now_unix_secs(), e);
+                }
+                match e {
+                    bahith_core::error::CoreError::Encrypted => "encrypted".to_string(),
+                    bahith_core::error::CoreError::Timeout => "timeout".to_string(),
+                    bahith_core::error::CoreError::Cancelled => "skipped".to_string(),
+                    bahith_core::error::CoreError::WorkerCrash(_) => "worker_crash".to_string(),
+                    bahith_core::error::CoreError::Io(_) => "io_error".to_string(),
+                    _ => "corrupt".to_string(),
+                }
+            })?;
+
+        let pages: Vec<NewPage> = extracted
+            .iter()
+            .map(|p| NewPage {
+                page_no: p.page_no,
+                text: p.text.clone(),
+                norm_text: normalize(&p.text),
+                source: p.source.as_str().to_string(),
+                confidence: p.confidence,
+            })
+            .collect();
+        let page_count = pages.len();
+        db.upsert_pages_batch(doc_id, &pages)
+            .map_err(|_| "io_error".to_string())?;
+        db.mark_document_done(doc_id, page_count as i64, Some(92.0), now_unix_secs())
+            .map_err(|_| "io_error".to_string())?;
+        Ok(page_count)
+    })
+    .await
+    .map_err(|_| "worker_crash".to_string())?
+}
+
+#[tauri::command]
+async fn cancel_handwriting_ocr(state: State<'_, AppState>) -> Result<(), String> {
+    if let Ok(guard) = state.handwriting_cancel.lock()
+        && let Some(flag) = guard.as_ref()
+    {
+        flag.store(true, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_data_location(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     app.opener()
         .open_path(&state.data_location.data_dir, None::<&str>)
@@ -1096,6 +1334,7 @@ pub fn run() {
                 index_control: Mutex::new(None),
                 indexing_active: Arc::new(AtomicBool::new(false)),
                 export_cancel: Mutex::new(None),
+                handwriting_cancel: Mutex::new(None),
                 watcher: Mutex::new(None),
             });
             Ok(())
@@ -1125,6 +1364,12 @@ pub fn run() {
             open_file,
             reveal_file,
             reocr_file,
+            get_handwriting_pack_status,
+            import_handwriting_pack,
+            select_handwriting_pack_folder,
+            remove_handwriting_pack,
+            handwriting_ocr_file,
+            cancel_handwriting_ocr,
             choose_export_destination,
             export_files,
             cancel_export,

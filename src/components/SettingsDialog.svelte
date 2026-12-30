@@ -1,14 +1,18 @@
 <script lang="ts">
-  import { AR } from "../lib/ar";
-  import type { AppSettings, DataLocationInfo } from "../lib/types";
+  import { AR, errorReason, formatBytesAr } from "../lib/ar";
+  import type { AppSettings, DataLocationInfo, HandwritingPackStatus } from "../lib/types";
 
   let {
     settings,
     dataLocation,
+    handwritingStatus,
     onSave,
     onOpenDataLocation,
     onExportIndex,
     onImportIndex,
+    onImportHandwritingPack,
+    onSelectHandwritingPackFolder,
+    onRemoveHandwritingPack,
     onCompactIndex,
     onClearIndex,
     onReindex,
@@ -16,10 +20,14 @@
   }: {
     settings: AppSettings;
     dataLocation: DataLocationInfo | null;
+    handwritingStatus: HandwritingPackStatus | null;
     onSave: (next: AppSettings) => Promise<void>;
     onOpenDataLocation: () => void;
     onExportIndex: () => Promise<string | null>;
     onImportIndex: () => Promise<string | null>;
+    onImportHandwritingPack: () => Promise<string | null>;
+    onSelectHandwritingPackFolder: () => Promise<string | null>;
+    onRemoveHandwritingPack: () => Promise<string | null>;
     onCompactIndex: () => Promise<string | null>;
     onClearIndex: () => Promise<void>;
     onReindex: () => void;
@@ -37,6 +45,8 @@
 
   let confirmingClear = $state(false);
   let transferStatus = $state<string | null>(null);
+  let hwBusy = $state(false);
+  let hwMessage = $state<string | null>(null);
   let compactStatus = $state<string | null>(null);
   let compacting = $state(false);
   let qualityChanged = $derived(ocrQuality !== settings.ocr_quality);
@@ -110,6 +120,93 @@
           <span style="font-weight:600;">{AR.lowEndMode}</span>
         </label>
         <p class="muted" style="margin:0.25rem 0 0; font-size:0.86rem;">{AR.lowEndModeHint}</p>
+      </div>
+
+      <div class="field" style="background:var(--surface-muted); padding:0.75rem; border-radius:var(--radius); border:1px solid var(--border);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <span style="font-weight:600; font-size:0.95rem;">{AR.handwritingPackTitle}</span>
+          {#if handwritingStatus?.ready}
+            <span class="badge" style="background:var(--accent); color:#fff; border-color:transparent;">
+              {AR.handwritingPackReady}
+            </span>
+          {/if}
+        </div>
+        <p class="muted" style="margin:0.25rem 0 0.45rem; font-size:0.86rem;">{AR.handwritingPackHint}</p>
+
+        {#if handwritingStatus?.ready}
+          <div style="font-size:0.86rem; margin-block-end:0.5rem; display:flex; flex-direction:column; gap:0.2rem;">
+            <div>
+              <strong>{handwritingStatus.display_name || handwritingStatus.model_name}</strong>
+              {#if handwritingStatus.total_bytes > 0}
+                <span class="muted"> · {formatBytesAr(handwritingStatus.total_bytes)}</span>
+              {/if}
+            </div>
+            {#if handwritingStatus.pack_dir}
+              <div class="muted" dir="ltr" style="font-size:0.8rem; word-break:break-all;">
+                {handwritingStatus.pack_dir}
+              </div>
+            {/if}
+          </div>
+        {:else if handwritingStatus?.installed && handwritingStatus.missing_reason}
+          <div class="banner-warn" style="margin-block-end:0.5rem;">
+            {errorReason(handwritingStatus.missing_reason)}
+          </div>
+        {:else}
+          <div class="muted" style="font-size:0.85rem; margin-block-end:0.5rem;">
+            {AR.handwritingPackNotInstalled}
+          </div>
+        {/if}
+
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <button
+            class="primary small"
+            disabled={hwBusy}
+            onclick={async () => {
+              hwBusy = true;
+              hwMessage = AR.handwritingPackImporting;
+              try {
+                hwMessage = await onImportHandwritingPack();
+              } finally {
+                hwBusy = false;
+              }
+            }}
+          >
+            {AR.handwritingPackImportZip}
+          </button>
+          <button
+            class="small"
+            disabled={hwBusy}
+            onclick={async () => {
+              hwBusy = true;
+              try {
+                hwMessage = await onSelectHandwritingPackFolder();
+              } finally {
+                hwBusy = false;
+              }
+            }}
+          >
+            {AR.handwritingPackSelectFolder}
+          </button>
+          {#if handwritingStatus?.installed}
+            <button
+              class="danger small"
+              disabled={hwBusy}
+              onclick={async () => {
+                hwBusy = true;
+                try {
+                  hwMessage = await onRemoveHandwritingPack();
+                } finally {
+                  hwBusy = false;
+                }
+              }}
+            >
+              {handwritingStatus.managed ? AR.handwritingPackRemove : AR.handwritingPackDisconnect}
+            </button>
+          {/if}
+        </div>
+        {#if hwMessage}
+          <div class="banner-warn" style="margin-block-start:0.5rem;">{hwMessage}</div>
+        {/if}
       </div>
 
       <div class="field">

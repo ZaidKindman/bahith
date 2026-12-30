@@ -2,6 +2,7 @@ pub mod db;
 pub mod error;
 pub mod export;
 pub mod extract;
+pub mod handwriting;
 pub mod indexer;
 pub mod normalize;
 pub mod ocr;

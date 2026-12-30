@@ -71,7 +71,7 @@ impl Extractor for ImageExtractor {
     }
 }
 
-fn apply_exif_orientation(path: &Path, img: DynamicImage) -> DynamicImage {
+pub(crate) fn apply_exif_orientation(path: &Path, img: DynamicImage) -> DynamicImage {
     let Ok(file) = File::open(path) else {
         return img;
     };

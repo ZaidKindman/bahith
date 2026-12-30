@@ -12,6 +12,8 @@
     ExportSummary,
     FailedFileRecord,
     FolderRecord,
+    HandwritingPackStatus,
+    HandwritingProgressPayload,
     QueryMode,
     ScanProgressPayload,
     SearchHit,
@@ -40,6 +42,9 @@
     theme: "system",
   });
   let dataLocation = $state<DataLocationInfo | null>(null);
+  let handwritingStatus = $state<HandwritingPackStatus | null>(null);
+  let handwritingBusy = $state(false);
+  let handwritingProgress = $state<HandwritingProgressPayload | null>(null);
   let bannerError = $state<string | null>(null);
   let bannerNotice = $state<string | null>(null);
   let startStatus = $state<string | null>(null);
@@ -137,16 +142,18 @@
 
     (async () => {
       try {
-        const [fList, s, loc, hist] = await Promise.all([
+        const [fList, s, loc, hist, hw] = await Promise.all([
           api.listFolders(),
           api.getSettings(),
           api.getDataLocation(),
           api.getSearchHistory(),
+          api.getHandwritingPackStatus(),
         ]);
         folders = fList;
         settings = s;
         dataLocation = loc;
         searchHistory = hist;
+        handwritingStatus = hw;
         applyTheme(s.theme);
       } catch {
         // Running outside Tauri during static preview
@@ -184,6 +191,11 @@
         unlisteners.push(
           await api.onExportProgress((p) => {
             exportProgress = p;
+          }),
+        );
+        unlisteners.push(
+          await api.onHandwritingProgress((p) => {
+            handwritingProgress = p;
           }),
         );
         const webview = getCurrentWebview();
@@ -547,6 +559,66 @@
       await runSearch();
     }
   }
+
+  async function handleImportHandwritingPack(): Promise<string | null> {
+    try {
+      const st = await api.importHandwritingPack();
+      if (!st) return null;
+      handwritingStatus = st;
+      return AR.handwritingPackImportDone;
+    } catch (e: any) {
+      handwritingStatus = await api.getHandwritingPackStatus().catch(() => handwritingStatus);
+      return errorReason(String(e));
+    }
+  }
+
+  async function handleSelectHandwritingPackFolder(): Promise<string | null> {
+    try {
+      const st = await api.selectHandwritingPackFolder();
+      if (!st) return null;
+      handwritingStatus = st;
+      return AR.handwritingPackImportDone;
+    } catch (e: any) {
+      return errorReason(String(e));
+    }
+  }
+
+  async function handleRemoveHandwritingPack(): Promise<string | null> {
+    try {
+      handwritingStatus = await api.removeHandwritingPack();
+      return AR.handwritingPackRemoved;
+    } catch (e: any) {
+      return errorReason(String(e));
+    }
+  }
+
+  async function handleHandwritingRead(hit: SearchHit) {
+    bannerError = null;
+    bannerNotice = null;
+    if (!handwritingStatus?.ready) {
+      bannerNotice = AR.handwritingNeedPack;
+      showSettings = true;
+      return;
+    }
+    if (handwritingBusy) return;
+    handwritingBusy = true;
+    handwritingProgress = { file_id: hit.file_id, page_no: 1, total_pages: 1 };
+    try {
+      const pages = await api.handwritingOcrFile(hit.file_id);
+      bannerNotice = fmt(AR.handwritingReadDone, { n: pages });
+      if (activeHit?.file_id === hit.file_id) {
+        await selectHitForPreview(hit);
+      }
+      if (committedQuery.trim() || onlyLowConfidence) {
+        await runSearch();
+      }
+    } catch (e: any) {
+      bannerError = errorReason(String(e));
+    } finally {
+      handwritingBusy = false;
+      handwritingProgress = null;
+    }
+  }
 </script>
 
 {#if !activeFolder}
@@ -607,6 +679,22 @@
       <div class="banner-warn" style="border-radius:0; display:flex; justify-content:space-between; align-items:center;">
         <span>{bannerNotice}</span>
         <button class="ghost small" onclick={() => (bannerNotice = null)}>{AR.close}</button>
+      </div>
+    {/if}
+
+    {#if handwritingBusy}
+      <div class="banner-warn" style="border-radius:0; display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+        <span>
+          {#if handwritingProgress && handwritingProgress.total_pages > 1}
+            {fmt(AR.handwritingReadingProgress, {
+              page: handwritingProgress.page_no,
+              total: handwritingProgress.total_pages,
+            })}
+          {:else}
+            {AR.handwritingReadingSingle}
+          {/if}
+        </span>
+        <button class="small" onclick={() => api.cancelHandwritingOcr()}>{AR.cancel}</button>
       </div>
     {/if}
 
@@ -825,6 +913,18 @@
                         {AR.reocrFile}
                       </button>
                     {/if}
+                    {#if IMAGE_PREVIEW_EXTS.has(hit.ext.toLowerCase())}
+                      <button
+                        class="small ghost"
+                        disabled={handwritingBusy}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          handleHandwritingRead(hit);
+                        }}
+                      >
+                        {AR.handwritingReadFile}
+                      </button>
+                    {/if}
                   </div>
                 </div>
               </article>
@@ -868,6 +968,15 @@
               >
                 {AR.previewBoth}
               </button>
+              {#if activeHit}
+                <button
+                  class="small"
+                  disabled={handwritingBusy}
+                  onclick={() => activeHit && handleHandwritingRead(activeHit)}
+                >
+                  {AR.handwritingReadFile}
+                </button>
+              {/if}
             {/if}
             {#if previewDoc && previewDoc.pages.length > 1 && (previewMode === "image" || previewMode === "both")}
               <select
@@ -1046,10 +1155,14 @@
   <SettingsDialog
     {settings}
     {dataLocation}
+    {handwritingStatus}
     onSave={handleSaveSettings}
     onOpenDataLocation={() => api.openDataLocation()}
     onExportIndex={handleExportIndex}
     onImportIndex={handleImportIndex}
+    onImportHandwritingPack={handleImportHandwritingPack}
+    onSelectHandwritingPackFolder={handleSelectHandwritingPackFolder}
+    onRemoveHandwritingPack={handleRemoveHandwritingPack}
     onCompactIndex={handleCompactIndex}
     onClearIndex={async () => {
       await api.clearIndex();

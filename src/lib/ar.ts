@@ -69,6 +69,11 @@ export const AR = {
   open: "فتح",
   reveal: "إظهار في المجلد",
   reocrFile: "إعادة قراءة بالتعرف الضوئي",
+  handwritingReadFile: "قراءة بخط اليد",
+  handwritingReadingProgress: "جارٍ القراءة بخط اليد: صفحة {page} من {total}...",
+  handwritingReadingSingle: "جارٍ القراءة بخط اليد...",
+  handwritingReadDone: "تمت قراءة الملف بخط اليد وحفظ {n} صفحة في الفهرس بنجاح.",
+  handwritingNeedPack: "لتفعيل القراءة بخط اليد، استورد حزمة خط اليد الاختيارية من الإعدادات أولاً.",
   showPreview: "عرض المعاينة",
   hidePreview: "إخفاء المعاينة",
   previewText: "النص",
@@ -125,6 +130,23 @@ export const AR = {
   lowEndMode: "وضع الأجهزة الضعيفة (استهلاك أقل للذاكرة والمعالج)",
   lowEndModeHint: "يعمل بمعالج واحد وبأولوية منخفضة مع نموذج OCR أسرع ودقة مسح 150 DPI لتقليل استهلاك الذاكرة والحفاظ على سلاسة الجهاز. قد تنخفض دقة التعرف الضوئي قليلاً مع الصفحات الضعيفة أو المائلة.",
   lowEndModeActiveWorkerNote: "مضبوط تلقائياً على 1 أثناء تفعيل وضع الأجهزة الضعيفة.",
+  handwritingPackTitle: "حزمة خط اليد الاختيارية (بدون إنترنت)",
+  handwritingPackHint: "نموذج محلي منفصل (~750 م.ب) لقراءة النصوص العربية المكتوبة بخط اليد دون زيادة حجم البرنامج الأساسي. حمّل حزمة نظامك مرة واحدة من صفحة الإصدارات (Releases) ثم استوردها هنا.",
+  handwritingPackNotInstalled: "غير مثبّتة — يعمل البرنامج بخفته المعتادة دون أي حجم إضافي.",
+  handwritingPackReady: "جاهزة للعمل بدون إنترنت",
+  handwritingPackImportZip: "استيراد حزمة (.zip)",
+  handwritingPackSelectFolder: "تحديد مجلد الحزمة",
+  handwritingPackRemove: "إزالة الحزمة",
+  handwritingPackDisconnect: "إلغاء الربط بالمجلد",
+  handwritingPackImporting: "جارٍ فكّ الحزمة والتحقق من ملفاتها...",
+  handwritingPackImportDone: "تم تثبيت حزمة خط اليد بنجاح — يمكنك الآن استخدام زر «قراءة بخط اليد» على أي صورة أو ملف PDF.",
+  handwritingPackRemoved: "تمت إزالة حزمة خط اليد.",
+  handwritingNotInstalledErr: "حزمة خط اليد غير مثبّتة. يمكنك استيرادها من الإعدادات.",
+  handwritingWrongPlatformErr: "هذه الحزمة مخصّصة لنظام تشغيل آخر؛ يرجى تحميل الحزمة المطابقة لنظامك.",
+  handwritingMissingRuntimeErr: "الحزمة تفتقد ملف محرّك التشغيل (llama-mtmd-cli).",
+  handwritingMissingModelErr: "الحزمة تفتقد ملف النموذج (.gguf).",
+  handwritingMissingMmprojErr: "الحزمة تفتقد ملف الرؤية (mmproj.gguf).",
+  handwritingInvalidPackErr: "ملف الحزمة غير صالح أو غير مكتمل.",
   excludedSubfolders: "المجلدات الفرعية المستبعدة (سطر لكل مجلد)",
   workerCount: "عدد المعالجات المتوازية",
   themeLabel: "المظهر",
@@ -178,6 +200,19 @@ export function errorReason(code: string): string {
       return AR.ioError;
     case "folder_missing":
       return AR.folderMissing;
+    case "handwriting_not_installed":
+      return AR.handwritingNotInstalledErr;
+    case "wrong_platform":
+      return AR.handwritingWrongPlatformErr;
+    case "missing_runtime":
+      return AR.handwritingMissingRuntimeErr;
+    case "missing_model":
+      return AR.handwritingMissingModelErr;
+    case "missing_mmproj":
+      return AR.handwritingMissingMmprojErr;
+    case "invalid_manifest":
+    case "invalid_pack":
+      return AR.handwritingInvalidPackErr;
     default:
       return AR.corrupt;
   }
