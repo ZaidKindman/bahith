@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>باحث (Bahith) — البحث في محتوى المستندات والصور بدون إنترنت</title>
+    <title>باحث (Bahith) — البحث في محتوى المستندات والصور وخط اليد بدون إنترنت</title>
     <meta
       name="description"
-      content="تطبيق مكتبي مجاني ومفتوح المصدر للبحث داخل محتوى المستندات والصور بالعربية والإنجليزية مع تعرف ضوئي مدمج (OCR) ويعمل بالكامل بدون إنترنت."
+      content="تطبيق مكتبي مجاني ومفتوح المصدر للبحث داخل محتوى المستندات والصور بالعربية والإنجليزية والأرقام الهندية مع تعرف ضوئي مدمج (OCR) وحزمة اختيارية لقراءة خط اليد — يعمل 100% بدون إنترنت."
     />
     <link rel="icon" type="image/png" href="./icon.png" />
     <link rel="stylesheet" href="./styles.css" />
@@ -21,10 +21,12 @@
             <span class="brand-sub">Bahith</span>
           </div>
         </a>
-        <nav class="nav">
+        <nav class="nav" aria-label="التنقل الرئيسي">
           <a href="#download">التحميل</a>
+          <a href="#handwriting">خط اليد</a>
           <a href="#features">المميزات</a>
           <a href="#guide">طريقة الاستخدام</a>
+          <a href="#faq">الأسئلة الشائعة</a>
           <a id="nav-github" href="https://github.com" target="_blank" rel="noopener">GitHub</a>
           <button id="theme-toggle" class="btn small" type="button" aria-label="تبديل المظهر">
             الوضع الداكن
@@ -41,16 +43,23 @@
             ابحث داخل <mark>محتوى مستنداتك وصورك</mark> بالعربية والإنجليزية فوراً
           </h1>
           <p class="hero-desc">
-            اختر مجلداً واكتب أي كلمة أو جملة ليعثر لك <strong>باحث</strong> على كل ملف يحتويها — بما في ذلك ملفات
-            <bdi>PDF</bdi> الممسوحة ضوئياً، صور المستندات، وملفات أوفيس القديمة والحديثة — بدون اتصال بالإنترنت، وبدون تثبيت
-            أي برامج إضافية، ودون المساس بملفاتك الأصلية أبداً.
+            اختر مجلداً واكتب أي كلمة أو رقم أو جملة ليعثر لك <strong>باحث</strong> على كل ملف يحتويها — بما في ذلك
+            ملفات <bdi>PDF</bdi> الممسوحة ضوئياً، صور المستندات بالأرقام العربية (<bdi>٠-٩</bdi>) والإنجليزية (<bdi>0-9</bdi>)،
+            ملفات أوفيس القديمة والحديثة، وحتى الأوراق المكتوبة بخط اليد عبر الحزمة الاختيارية — بالكامل بدون إنترنت ودون
+            المساس بملفاتك الأصلية أبداً.
           </p>
           <div class="hero-actions">
             <a id="primary-dl" href="#download" class="btn primary large">تحميل أحدث إصدار</a>
-            <a href="#download" class="btn large">كل الأنظمة والنسخ</a>
+            <a href="#handwriting" class="btn large">حزمة خط اليد الاختيارية</a>
             <a id="hero-releases" href="https://github.com" target="_blank" rel="noopener" class="btn ghost large">
               صفحة الإصدارات (Releases)
             </a>
+          </div>
+          <div class="highlights-strip" aria-label="أبرز التحديثات">
+            <span>قراءة الأرقام الهندية (<bdi>٠-٩</bdi>) وتطابقها مع (<bdi>0-9</bdi>)</span>
+            <span>حزمة خط اليد الاختيارية بدون إنترنت</span>
+            <span>وضع خاص للأجهزة الضعيفة</span>
+            <span>نقل المجلدات بلا إعادة <bdi>OCR</bdi></span>
           </div>
           <div class="formats-strip" aria-label="الصيغ المدعومة">
             <span><bdi>PDF</bdi></span>
@@ -67,9 +76,10 @@
       <section id="download" class="section">
         <div class="container">
           <div class="section-head">
-            <h2>تحميل باحث</h2>
+            <h2>تحميل تطبيق باحث</h2>
             <p class="muted" id="release-meta">
-              يتم تحديث هذه الحزم تلقائياً مع كل تحديث للبرنامج. جميع النسخ تشمل محرك التعرف الضوئي العربي والإنجليزي ومحرك <bdi>PDFium</bdi> مدمجين بالكامل.
+              يتم تحديث هذه الحزم تلقائياً مع كل تحديث للبرنامج. جميع النسخ تشمل محرك التعرف الضوئي العربي والإنجليزي
+              (مع دعم كامل للأرقام الهندية <bdi>٠-٩</bdi>) ومحرك <bdi>PDFium</bdi> مدمجين بالكامل ولا تتطلب تثبيت أي برامج خارجية.
             </p>
           </div>
 
@@ -78,19 +88,20 @@
               <div class="dl-head">
                 <div>
                   <h3>ويندوز <bdi>(Windows 10 / 11)</bdi></h3>
-                  <span class="badge">مثبّت رسمي <bdi>.exe</bdi></span>
+                  <span class="badge">مثبّت رسمي <bdi dir="ltr">.exe</bdi></span>
                 </div>
                 <span class="size-tag" data-size="Bahith-windows-x64-setup.exe"></span>
               </div>
               <p class="muted">
-                مثبّت يعمل بالكامل بدون إنترنت (يشمل <bdi>WebView2</bdi> ولا يحتاج حزم إضافية).
+                مثبّت يعمل بالكامل بدون إنترنت (يشمل <bdi>WebView2</bdi> ومكتبات <bdi>MSVC</bdi> مدمجة، ويدعم المسارات وأسماء المستخدمين العربية).
               </p>
               <div class="dl-actions">
                 <a class="btn primary full" data-asset="Bahith-windows-x64-setup.exe" href="#download">
-                  تحميل للويندوز (<bdi>.exe</bdi>)
+                  تحميل للويندوز (<bdi dir="ltr">.exe</bdi>)
                 </a>
                 <a class="btn small full" data-asset="Bahith-windows-x64-portable.zip" href="#download">
-                  أو تحميل النسخة المحمولة (<bdi>.zip</bdi>)
+                  أو تحميل النسخة المحمولة (<bdi dir="ltr">.zip</bdi>)
+                  <span class="inline-size" data-size="Bahith-windows-x64-portable.zip"></span>
                 </a>
               </div>
             </article>
@@ -99,7 +110,7 @@
               <div class="dl-head">
                 <div>
                   <h3>لينكس — ديبيان وأوبونتو</h3>
-                  <span class="badge">حزمة <bdi>.deb (amd64)</bdi></span>
+                  <span class="badge">حزمة <bdi dir="ltr">.deb (amd64)</bdi></span>
                 </div>
                 <span class="size-tag" data-size="Bahith-linux-amd64.deb"></span>
               </div>
@@ -112,7 +123,7 @@
               </div>
               <div class="dl-actions">
                 <a class="btn primary full" data-asset="Bahith-linux-amd64.deb" href="#download">
-                  تحميل نسخة Debian (<bdi>.deb</bdi>)
+                  تحميل نسخة Debian (<bdi dir="ltr">.deb</bdi>)
                 </a>
               </div>
             </article>
@@ -121,7 +132,7 @@
               <div class="dl-head">
                 <div>
                   <h3>لينكس — نسخة عامة</h3>
-                  <span class="badge">ملف <bdi>.AppImage (x86_64)</bdi></span>
+                  <span class="badge">ملف <bdi dir="ltr">.AppImage (x86_64)</bdi></span>
                 </div>
                 <span class="size-tag" data-size="Bahith-linux-x86_64.AppImage"></span>
               </div>
@@ -140,7 +151,7 @@
               </div>
               <div class="dl-actions">
                 <a class="btn primary full" data-asset="Bahith-linux-x86_64.AppImage" href="#download">
-                  تحميل <bdi>.AppImage</bdi>
+                  تحميل <bdi dir="ltr">.AppImage</bdi>
                 </a>
               </div>
             </article>
@@ -149,12 +160,12 @@
               <div class="dl-head">
                 <div>
                   <h3>آرتش لينكس <bdi>(Arch Linux)</bdi></h3>
-                  <span class="badge">حزمة <bdi>.pkg.tar.zst</bdi></span>
+                  <span class="badge">حزمة <bdi dir="ltr">.pkg.tar.zst</bdi></span>
                 </div>
                 <span class="size-tag" data-size="Bahith-arch-x86_64.pkg.tar.zst"></span>
               </div>
               <p class="muted">
-                حزمة <bdi>pacman</bdi> جاهزة للتثبيت المباشر على <bdi>Arch / Omarchy / EndeavourOS / Manjaro</bdi>
+                حزمة <bdi>pacman</bdi> جاهزة للتثبيت المباشر على <bdi>Arch / Omarchy / EndeavourOS / Manjaro</bdi> (تضم التطبيق وأداة سطر الأوامر <bdi>bahith</bdi>).
               </p>
               <div class="cmd-box">
                 <code dir="ltr">sudo pacman -U Bahith-arch-x86_64.pkg.tar.zst</code>
@@ -164,31 +175,11 @@
               </div>
               <div class="dl-actions">
                 <a class="btn primary full" data-asset="Bahith-arch-x86_64.pkg.tar.zst" href="#download">
-                  تحميل نسخة Arch (<bdi>.pkg.tar.zst</bdi>)
+                  تحميل نسخة Arch (<bdi dir="ltr">.pkg.tar.zst</bdi>)
                 </a>
               </div>
             </article>
           </div>
-
-          <article class="dl-card" style="margin-block-start:1.25rem;">
-            <div class="dl-head">
-              <div>
-                <h3>إضافة اختيارية: حزمة قراءة خط اليد بدون إنترنت <bdi>(Offline Pack)</bdi></h3>
-                <span class="badge">نموذج <bdi>Nuqta-Arabic-OCR 0.8B</bdi> · اختياري (~750 م.ب)</span>
-              </div>
-            </div>
-            <p class="muted">
-              لا تُدمج مع المثبّت الأساسي لإبقاء التطبيق خفيفاً وسريعاً. حمّلها مرة واحدة فقط إن كنت تحتاج قراءة الأوراق المكتوبة بخط اليد، ثم افتح <strong>الإعدادات ← استيراد حزمة (.zip)</strong> داخل باحث لتفعيل زر <strong>«قراءة بخط اليد»</strong> محلياً بالكامل.
-            </p>
-            <div class="dl-actions" style="flex-direction:row; flex-wrap:wrap;">
-              <a class="btn" data-hw-asset="Bahith-handwriting-pack-windows-x64.zip" href="#download">
-                تحميل حزمة خط اليد لويندوز (<bdi>.zip</bdi>)
-              </a>
-              <a class="btn" data-hw-asset="Bahith-handwriting-pack-linux-x64.zip" href="#download">
-                تحميل حزمة خط اليد للينكس (<bdi>.zip</bdi>)
-              </a>
-            </div>
-          </article>
 
           <div class="checksum-bar">
             <span>للتحقق من سلامة الملفات المحمّلة:</span>
@@ -201,51 +192,112 @@
         </div>
       </section>
 
-      <section id="features" class="section surface-band">
+      <section id="handwriting" class="section surface-band">
+        <div class="container">
+          <div class="hw-panel">
+            <div class="hw-main">
+              <div class="hw-top-row">
+                <span class="badge accent">إضافة اختيارية · تعمل 100% بدون إنترنت</span>
+                <span class="muted hw-meta" id="hw-release-meta">نموذج <bdi>Nuqta-Arabic-OCR 0.8B</bdi> · ~750 م.ب</span>
+              </div>
+              <h2>حزمة قراءة خط اليد الاختيارية <bdi>(Offline Handwriting Pack)</bdi></h2>
+              <p class="muted">
+                لإبقاء مثبّت «باحث» الأساسي خفيفاً وسريعاً، لا ندمج نموذج الذكاء الاصطناعي داخل البرنامج الأساسي. إن كانت لديك
+                أوراق أو مخطوطات أو ملاحظات مكتوبة بخط اليد، حمّل هذه الحزمة المنفصلة <strong>مرة واحدة فقط</strong> ثم استوردها
+                من داخل الإعدادات لتفعيل زر <strong>«قراءة بخط اليد»</strong> على أي صورة أو ملف <bdi>PDF</bdi> محلياً بالكامل
+                على المعالج (<bdi>CPU</bdi>) دون الحاجة لإنترنت أو كرت شاشة خاص.
+              </p>
+
+              <div class="hw-downloads">
+                <a class="btn primary" data-hw-asset="Bahith-handwriting-pack-windows-x64.zip" href="#handwriting">
+                  <span>تحميل حزمة خط اليد لويندوز (<bdi dir="ltr">.zip</bdi>)</span>
+                  <span class="inline-size" data-hw-size="Bahith-handwriting-pack-windows-x64.zip"></span>
+                </a>
+                <a class="btn" data-hw-asset="Bahith-handwriting-pack-linux-x64.zip" href="#handwriting">
+                  <span>تحميل حزمة خط اليد للينكس (<bdi dir="ltr">.zip</bdi>)</span>
+                  <span class="inline-size" data-hw-size="Bahith-handwriting-pack-linux-x64.zip"></span>
+                </a>
+              </div>
+
+              <div class="hw-links">
+                <a data-hw-asset="SHA256SUMS.txt" href="#handwriting"><bdi>SHA256SUMS.txt</bdi> (بصمات الحزمة)</a>
+                <span>·</span>
+                <a id="hw-release-link" href="https://github.com" target="_blank" rel="noopener">
+                  صفحة إصدار حزمة خط اليد على GitHub
+                </a>
+              </div>
+            </div>
+
+            <aside class="hw-steps-box" aria-label="خطوات تفعيل حزمة خط اليد">
+              <h3>طريقة التفعيل في 3 خطوات</h3>
+              <ol class="hw-steps">
+                <li>
+                  <strong>حمّل الحزمة لنظامك</strong>
+                  <span>ملف واحد (<bdi dir="ltr">.zip</bdi>) يضم محرك <bdi dir="ltr">llama.cpp (MIT)</bdi> ونموذج <bdi dir="ltr">Nuqta-Arabic-OCR 0.8B (Apache-2.0)</bdi>.</span>
+                </li>
+                <li>
+                  <strong>استوردها من إعدادات باحث</strong>
+                  <span>افتح <strong>الإعدادات ← حزمة خط اليد الاختيارية ← استيراد حزمة (<bdi dir="ltr">.zip</bdi>)</strong> (أو اختر مجلداً محلياً متوافقاً).</span>
+                </li>
+                <li>
+                  <strong>اضغط «قراءة بخط اليد»</strong>
+                  <span>يظهر الزر على الصور وملفات <bdi>PDF</bdi>، ويُحفظ النص المستخرج فوراً في الفهرس للبحث به لاحقاً دون إعادة قراءة.</span>
+                </li>
+              </ol>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <section id="features" class="section">
         <div class="container">
           <div class="section-head">
             <h2>لماذا باحث؟</h2>
-            <p class="muted">مُصمَّم خصيصاً للمستندات العربية والمكاتب التي تحتاج خصوصية كاملة وسرعة في الوصول للمعلومة.</p>
+            <p class="muted">مُصمَّم خصيصاً للمستندات العربية والمكاتب التي تحتاج خصوصية كاملة ودقة عالية وسرعة في الوصول للمعلومة.</p>
           </div>
 
           <div class="features-grid">
             <div class="feature-card">
               <h3>يعمل 100% بدون إنترنت</h3>
-              <p class="muted">لا اتصالات خارجية، لا تتبع، ولا حاجة لتثبيت Tesseract أو Office أو أي حزم لغات.</p>
+              <p class="muted">لا اتصالات خارجية، لا تتبع، ولا حاجة لتثبيت Tesseract أو Office أو أي حزم لغات أو مكتبات نظام إضافية.</p>
             </div>
             <div class="feature-card">
-              <h3>تعرف ضوئي (OCR) عربي وإنجليزي مدمج</h3>
-              <p class="muted">يقرأ الصور الممسوحة ضوئياً، صفحات PDF المصورة، والصور المضمنة داخل ملفات Word تلقائياً.</p>
+              <h3>قراءة المطبوع والأرقام الهندية (<bdi>٠-٩</bdi>)</h3>
+              <p class="muted">تعرف ضوئي عربي وإنجليزي مدمج يدعم الأرقام الهندية بالكامل (<bdi>٠١٢٣٤٥٦٧٨٩</bdi>) مع تصحيح دوران الصور والصفحات المصورة داخل PDF وWord.</p>
             </div>
             <div class="feature-card">
-              <h3>بحث عربي ذكي ودقيق</h3>
-              <p class="muted">يتجاوز اختلاف الهمزات والتشكيل والأرقام العربية/الهندية، ويدعم البحث بالجزء من الكلمة واستثناء كلمات بعلامة <bdi>-</bdi>.</p>
+              <h3>بحث عربي ذكي وتطابق ثنائي للأرقام</h3>
+              <p class="muted">يتجاوز اختلاف الهمزات والتشكيل، ويعامل الأرقام العربية (<bdi>٢٠٢٦</bdi>) والإنجليزية (<bdi>2026</bdi>) بالتساوي عند البحث، مع دعم الجزء من الكلمة والاستثناء بـ <bdi>-</bdi>.</p>
+            </div>
+            <div class="feature-card">
+              <h3>قراءة خط اليد اختيارياً محلياً</h3>
+              <p class="muted">أضف حزمة خط اليد المنفصلة وقت حاجتك فقط لقراءة المخطوطات والأوراق اليدوية محلياً بالكامل مع دعم الإلغاء والتوافق مع وضع الأجهزة الضعيفة.</p>
             </div>
             <div class="feature-card">
               <h3>معاينة النص والصورة الأصلية</h3>
-              <p class="muted">اعرض النص المستخرج مع تمييز التطابقات، أو اعرض صورة صفحة PDF/الصورة الأصلية بجانب النص مباشرة.</p>
+              <p class="muted">اعرض النص المستخرج مع تمييز التطابقات والتنقل بينها، أو اعرض صورة صفحة PDF أو الصورة الأصلية بجانب النص مباشرة.</p>
             </div>
             <div class="feature-card">
               <h3>بلا إعادة OCR عند نقل المجلدات</h3>
-              <p class="muted">يعتمد على بصمة محتوى الملف (<bdi>BLAKE3</bdi>) ويدعم تصدير/استيراد الفهرس (<bdi>.bahithidx</bdi>) والوضع المحمول.</p>
+              <p class="muted">يعتمد على بصمة محتوى الملف (<bdi dir="ltr">BLAKE3</bdi>) ويدعم «تحديث مسار المجلد» وتصدير/استيراد الفهرس (<bdi dir="ltr">.bahithidx</bdi>) والوضع المحمول.</p>
             </div>
             <div class="feature-card">
-              <h3>وضع خاص للأجهزة الضعيفة</h3>
-              <p class="muted">خيار اختياري من الإعدادات لتقليل استهلاك الذاكرة والمعالج، مع عرض الملف الجاري قراءته وخيار تخطيه فوراً.</p>
+              <h3>وضع خاص للأجهزة الضعيفة وتحكم حي</h3>
+              <p class="muted">خيار اختياري لتقليل استهلاك الذاكرة والمعالج، مع عرض اسم الملف الجاري قراءته الآن وخيار «تخطي الملف الحالي» فوراً.</p>
             </div>
             <div class="feature-card">
               <h3>أدوات أرشفة مكتبية متكاملة</h3>
-              <p class="muted">البحث في كل المجلدات معاً، كشف الملفات المكررة، تصدير النتائج كجدول CSV لـ Excel، ونسخ الملفات بأمان دون استبدال.</p>
+              <p class="muted">البحث في كل المجلدات معاً، تصفية حسب النوع والتاريخ والمجلد الفرعي، كشف المكررات، تصدير CSV لـ Excel، ونسخ الملفات بأمان دون استبدال.</p>
             </div>
             <div class="feature-card">
               <h3>أمان تام لملفاتك الأصلية</h3>
-              <p class="muted">يفتح ملفاتك للقراءة فقط ولا يقوم أبداً بتعديلها أو نقلها أو حذفها. ملف تالف واحد لا يوقف الفهرسة.</p>
+              <p class="muted">يفتح ملفاتك للقراءة فقط ولا يعدّلها أو ينقلها أو يحذفها أبداً، ويعزل الملفات التالفة أو المشفّرة في عمليات منفصلة فلا تتوقف الفهرسة.</p>
             </div>
           </div>
         </div>
       </section>
 
-      <section id="guide" class="section">
+      <section id="guide" class="section surface-band">
         <div class="container">
           <div class="section-head">
             <h2>البدء في 3 خطوات</h2>
@@ -253,20 +305,74 @@
           <ol class="steps-grid">
             <li>
               <strong>1. اختر مجلداً</strong>
-              <p class="muted">افتح التطبيق واختر مجلد مستنداتك (أو اسحبه مباشرة إلى النافذة).</p>
+              <p class="muted">افتح التطبيق واختر مجلد مستنداتك (أو اسحبه مباشرة إلى النافذة)، ويمكنك إضافة عدة مجلدات والبحث فيها معاً.</p>
             </li>
             <li>
               <strong>2. ابحث أثناء القراءة</strong>
-              <p class="muted">يقرأ التطبيق الملفات في الخلفية مع إمكانية البحث فوراً أو إيقاف الفهرسة أو تخطي أي ملف بطيء.</p>
+              <p class="muted">يقرأ التطبيق الملفات في الخلفية مع عرض الملف الجاري قراءته وإمكانية البحث فوراً بأرقام عربية أو إنجليزية أو تخطي أي ملف بطيء.</p>
             </li>
             <li>
               <strong>3. عاين وانسخ بأمان</strong>
-              <p class="muted">تصفح المقتطفات المميّزة والصفحة الأصلية، وانسخ النتائج إلى مجلد أو صدّرها كجدول Excel/CSV.</p>
+              <p class="muted">تصفح المقتطفات المميّزة والصفحة الأصلية، وشغّل «قراءة بخط اليد» للأوراق اليدوية عند الحاجة، ثم انسخ النتائج أو صدّرها كجدول Excel/CSV.</p>
             </li>
           </ol>
 
           <div class="notice-box">
-            <strong>تنبيه أمني:</strong> يحفظ التطبيق قاعدة بيانات محلية (<bdi>bahith.db</bdi>) تحتوي على النصوص المستخرجة لتجنّب إعادة القراءة الضوئية. احمِ مجلد البيانات بنفس مستوى حماية مستنداتك، ويمكنك حذف الفهرس في أي وقت من الإعدادات.
+            <strong>تنبيه أمني:</strong> يحفظ التطبيق قاعدة بيانات محلية (<bdi>bahith.db</bdi>) تحتوي على النصوص المستخرجة لتجنّب إعادة القراءة الضوئية. احمِ مجلد البيانات بنفس مستوى حماية مستنداتك، ويمكنك حذف الفهرس أو تصديره في أي وقت من الإعدادات.
+          </div>
+        </div>
+      </section>
+
+      <section id="faq" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>الأسئلة الشائعة</h2>
+          </div>
+          <div class="faq-list">
+            <details class="faq-item">
+              <summary>هل أحتاج إلى تثبيت Tesseract أو Microsoft Office أو أي برامج إضافية؟</summary>
+              <p class="muted">
+                لا إطلاقاً. محرك التعرف الضوئي العربي والإنجليزي ومحرك <bdi>PDFium</bdi> ومكتبات قراءة ملفات الأوفيس
+                مدمجة بالكامل داخل التطبيق، كما أن نسخة ويندوز تضم مكتبات <bdi>MSVC</bdi> و<bdi>WebView2</bdi> مدمجة.
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>هل يتعرف البرنامج على الأرقام العربية (الهندية ٠-٩)؟ وهل يطابقها مع الأرقام الإنجليزية؟</summary>
+              <p class="muted">
+                نعم. يستخدم «باحث» نموذج تعرف ضوئي عربي يدعم الأرقام الهندية (<bdi>٠-٩</bdi>) بالكامل مع تطبيع ثنائي
+                في البحث؛ فكتابة <bdi>2026</bdi> أو <bdi>٢٠٢٦</bdi> أو رقم هاتف بأي من الشكلين يُظهر نفس النتائج فوراً.
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>لماذا حزمة خط اليد منفصلة؟ وهل تعمل بدون إنترنت؟</summary>
+              <p class="muted">
+                نماذج قراءة خط اليد تعتمد على شبكات رؤية لغوية (<bdi>VLM</bdi>) بحجم يقارب 750 م.ب، لذلك جعلناها حزمة
+                اختيارية منفصلة حتى يبقى تطبيق «باحث» الأساسي خفيفاً. بعد استيرادها مرة واحدة من الإعدادات تعمل
+                <strong>100% محلياً بدون إنترنت</strong> على المعالج العادي.
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>ماذا لو نقلت مجلد ملفاتي إلى قرص آخر أو حاسوب آخر؟</summary>
+              <p class="muted">
+                لن تحتاج لإعادة القراءة الضوئية (<bdi>OCR</bdi>). استخدم زر <strong>«تحديث مسار المجلد»</strong> عند النقل
+                على نفس الجهاز، أو صدّر الفهرس كملف <bdi dir="ltr">.bahithidx</bdi> واستورده على الجهاز الآخر ليتعرف التطبيق على
+                جميع الملفات فوراً عبر بصمتها (<bdi dir="ltr">BLAKE3</bdi>).
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>هل يعمل «باحث» على الأجهزة الضعيفة؟</summary>
+              <p class="muted">
+                نعم. يمكنك تفعيل <strong>«وضع الأجهزة الضعيفة»</strong> من الإعدادات لتقليل عدد العمليات المتوازية ودقة
+                المعالجة وتخفيف استهلاك الذاكرة (بما يشمل حزمة خط اليد أيضاً)، كما يمكنك تخطي أي ملف بطيء أثناء الفهرسة بنقرة واحدة.
+              </p>
+            </details>
+            <details class="faq-item">
+              <summary>هل يقوم «باحث» بتعديل أو إعادة تسمية أو حذف ملفاتي الأصلية؟</summary>
+              <p class="muted">
+                أبداً. يفتح «باحث» جميع مستنداتك بوضع القراءة فقط، وحتى عند استخدام ميزة «نسخ النتائج» فإنه ينسخ فقط إلى
+                مجلد تختاره دون استبدال أي ملف موجود مسبقاً.
+              </p>
+            </details>
           </div>
         </div>
       </section>
@@ -274,10 +380,14 @@
 
     <footer class="site-footer">
       <div class="container footer-inner">
-        <span><strong>باحث (Bahith)</strong> — رخصة MIT مفتوحة المصدر</span>
+        <div>
+          <span><strong>باحث (Bahith)</strong> — رخصة MIT مفتوحة المصدر</span>
+          <span class="footer-updated muted" id="site-updated"></span>
+        </div>
         <div class="footer-links">
           <a id="footer-github" href="https://github.com" target="_blank" rel="noopener">المستودع على GitHub</a>
           <a id="footer-releases" href="https://github.com" target="_blank" rel="noopener">الإصدارات</a>
+          <a id="footer-hw-release" href="https://github.com" target="_blank" rel="noopener">حزمة خط اليد</a>
         </div>
       </div>
     </footer>

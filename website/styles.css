@@ -31,6 +31,8 @@
   --action: #0f6b66;
   --action-hover: #0b5450;
   --action-ink: #ffffff;
+  --action-soft: #e6f4f2;
+  --action-border: #9fd0ca;
   --highlight: #ffe066;
   --highlight-ink: #16293b;
   --warn-bg: #fff8e1;
@@ -49,6 +51,8 @@
   --action: #4fb8ae;
   --action-hover: #64c8be;
   --action-ink: #0f1b22;
+  --action-soft: #162d31;
+  --action-border: #2c5b5b;
   --highlight: #8c7413;
   --highlight-ink: #ffffff;
   --warn-bg: #332a12;
@@ -59,6 +63,10 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 html,
@@ -148,20 +156,20 @@ mark {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1rem;
+  gap: 0.9rem;
 }
 
 .nav a {
   color: var(--ink);
   font-weight: 600;
-  font-size: 0.95rem;
+  font-size: 0.94rem;
 }
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink);
@@ -204,7 +212,7 @@ mark {
 
 .btn.large {
   padding-block: 0.75rem;
-  padding-inline: 1.5rem;
+  padding-inline: 1.45rem;
   font-size: 1.02rem;
 }
 
@@ -212,8 +220,18 @@ mark {
   inline-size: 100%;
 }
 
+.inline-size:empty {
+  display: none;
+}
+
+.inline-size {
+  font-size: 0.8rem;
+  font-weight: 400;
+  opacity: 0.85;
+}
+
 .hero {
-  padding-block: 4rem 3rem;
+  padding-block: 3.75rem 2.75rem;
   text-align: center;
 }
 
@@ -221,7 +239,7 @@ mark {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1.15rem;
+  gap: 1.1rem;
 }
 
 .pill {
@@ -244,8 +262,8 @@ mark {
 
 .hero-desc {
   margin: 0;
-  max-inline-size: 64ch;
-  font-size: 1.08rem;
+  max-inline-size: 66ch;
+  font-size: 1.06rem;
   color: var(--ink-muted);
 }
 
@@ -254,7 +272,26 @@ mark {
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.75rem;
-  margin-block-start: 0.5rem;
+  margin-block-start: 0.45rem;
+}
+
+.highlights-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-block-start: 0.55rem;
+}
+
+.highlights-strip span {
+  background: var(--action-soft);
+  border: 1px solid var(--action-border);
+  color: var(--ink);
+  border-radius: 999px;
+  padding-block: 0.22rem;
+  padding-inline: 0.8rem;
+  font-size: 0.84rem;
+  font-weight: 600;
 }
 
 .formats-strip {
@@ -262,7 +299,6 @@ mark {
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.45rem;
-  margin-block-start: 1rem;
 }
 
 .formats-strip span {
@@ -277,6 +313,7 @@ mark {
 
 .section {
   padding-block: 3rem;
+  scroll-margin-top: 5rem;
 }
 
 .surface-band {
@@ -334,12 +371,19 @@ mark {
 .badge {
   display: inline-block;
   font-size: 0.8rem;
-  padding-block: 0.1rem;
-  padding-inline: 0.55rem;
+  padding-block: 0.12rem;
+  padding-inline: 0.6rem;
   border-radius: 999px;
   background: var(--surface-muted);
   border: 1px solid var(--border);
   color: var(--ink-muted);
+}
+
+.badge.accent {
+  background: var(--action-soft);
+  border-color: var(--action-border);
+  color: var(--action);
+  font-weight: 600;
 }
 
 .size-tag {
@@ -393,13 +437,102 @@ mark {
   color: var(--ink-muted);
 }
 
+/* Optional Offline Handwriting Pack Section */
+.hw-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+  background: var(--surface-muted);
+  border: 1px solid var(--action-border);
+  border-radius: 12px;
+  padding: 1.5rem;
+}
+
+@media (max-width: 860px) {
+  .hw-panel {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hw-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-block-end: 0.6rem;
+}
+
+.hw-meta {
+  font-size: 0.86rem;
+}
+
+.hw-main h2 {
+  margin: 0 0 0.6rem;
+  font-size: 1.55rem;
+  line-height: 1.4;
+}
+
+.hw-main p {
+  margin: 0 0 1.1rem;
+  font-size: 0.98rem;
+}
+
+.hw-downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.hw-links {
+  margin-block-start: 0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.hw-steps-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.15rem;
+}
+
+.hw-steps-box h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+}
+
+.hw-steps {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.hw-steps li > strong {
+  display: block;
+  font-size: 0.95rem;
+  margin-block-end: 0.1rem;
+}
+
+.hw-steps li > span {
+  display: block;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+/* Features Grid (3x3 balanced on desktop) */
 .features-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
 }
 
-@media (max-width: 980px) {
+@media (max-width: 920px) {
   .features-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -412,7 +545,7 @@ mark {
 }
 
 .feature-card {
-  background: var(--surface-muted);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1.15rem;
@@ -420,7 +553,7 @@ mark {
 
 .feature-card h3 {
   margin: 0 0 0.4rem;
-  font-size: 1.05rem;
+  font-size: 1.04rem;
 }
 
 .feature-card p {
@@ -438,7 +571,7 @@ mark {
 }
 
 .steps-grid li {
-  background: var(--surface);
+  background: var(--surface-muted);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1.15rem;
@@ -464,6 +597,52 @@ mark {
   font-size: 0.94rem;
 }
 
+/* FAQ Accordion */
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.faq-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.9rem 1.15rem;
+}
+
+.faq-item summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 1rem;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.faq-item summary::after {
+  content: "+";
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--action);
+  flex-shrink: 0;
+}
+
+.faq-item[open] summary::after {
+  content: "−";
+}
+
+.faq-item p {
+  margin: 0.65rem 0 0;
+  font-size: 0.94rem;
+}
+
 .site-footer {
   background: var(--surface);
   border-block-start: 1px solid var(--border);
@@ -479,7 +658,13 @@ mark {
   font-size: 0.92rem;
 }
 
+.footer-updated {
+  margin-inline-start: 0.6rem;
+  font-size: 0.84rem;
+}
+
 .footer-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
 }

@@ -9,7 +9,7 @@ on:
       - "website/**"
       - ".github/workflows/pages.yml"
   workflow_run:
-    workflows: ["Release"]
+    workflows: ["Release", "Build Offline Handwriting Packs"]
     types: [completed]
   workflow_dispatch:
 

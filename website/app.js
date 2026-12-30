@@ -20,9 +20,21 @@
     return mb >= 1 ? `${mb.toFixed(1)} م.ب` : `${(bytes / 1024).toFixed(0)} ك.ب`;
   }
 
+  function formatDate(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleDateString("ar", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+  }
+
   const repo = detectRepo();
   const repoUrl = repo ? `https://github.com/${repo}` : "https://github.com";
   const releasesUrl = repo ? `${repoUrl}/releases` : "https://github.com";
+  const hwReleaseUrl = repo ? `${repoUrl}/releases/tag/handwriting-pack` : releasesUrl;
 
   for (const id of ["nav-github", "footer-github"]) {
     const el = document.getElementById(id);
@@ -32,8 +44,20 @@
     const el = document.getElementById(id);
     if (el) el.href = releasesUrl;
   }
+  for (const id of ["hw-release-link", "footer-hw-release"]) {
+    const el = document.getElementById(id);
+    if (el) el.href = hwReleaseUrl;
+  }
 
-  // Wire stable latest-release direct download links immediately
+  if (window.BAHITH_UPDATED_AT) {
+    const dt = formatDate(window.BAHITH_UPDATED_AT);
+    const updatedEl = document.getElementById("site-updated");
+    if (updatedEl && dt) {
+      updatedEl.textContent = `· آخر تحديث للصفحة: ${dt}`;
+    }
+  }
+
+  // Wire stable direct download links immediately
   if (repo) {
     document.querySelectorAll("[data-asset]").forEach((el) => {
       const name = el.getAttribute("data-asset");
@@ -56,18 +80,14 @@
       }
     }
 
-    // Fetch live GitHub Release metadata (file sizes & publish date)
+    // Fetch live GitHub Release metadata for core installers
     fetch(`https://api.github.com/repos/${repo}/releases/latest`)
       .then((r) => (r.ok ? r.json() : null))
       .then((rel) => {
         if (!rel || !Array.isArray(rel.assets)) return;
         const badge = document.getElementById("release-badge");
-        if (badge && rel.published_at) {
-          const dt = new Date(rel.published_at).toLocaleDateString("ar", {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-          });
+        const dt = formatDate(rel.published_at);
+        if (badge && dt) {
           badge.textContent = `أحدث إصدار (${rel.tag_name}) · آخر تحديث: ${dt} · يعمل 100% بدون إنترنت`;
         }
         const byName = new Map(rel.assets.map((a) => [a.name, a]));
@@ -75,7 +95,8 @@
           const name = el.getAttribute("data-size");
           const asset = byName.get(name);
           if (asset) {
-            el.textContent = formatBytes(asset.size);
+            const label = formatBytes(asset.size);
+            el.textContent = el.classList.contains("inline-size") ? `(${label})` : label;
           }
         });
         document.querySelectorAll("[data-asset]").forEach((el) => {
@@ -88,6 +109,36 @@
       })
       .catch(() => {
         // Keep stable fallback download links
+      });
+
+    // Fetch live metadata for the optional handwriting pack release
+    fetch(`https://api.github.com/repos/${repo}/releases/tags/handwriting-pack`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rel) => {
+        if (!rel || !Array.isArray(rel.assets)) return;
+        const hwMeta = document.getElementById("hw-release-meta");
+        const dt = formatDate(rel.published_at);
+        if (hwMeta && dt) {
+          hwMeta.textContent = `نموذج Nuqta-Arabic-OCR 0.8B · آخر تحديث: ${dt}`;
+        }
+        const byName = new Map(rel.assets.map((a) => [a.name, a]));
+        document.querySelectorAll("[data-hw-size]").forEach((el) => {
+          const name = el.getAttribute("data-hw-size");
+          const asset = byName.get(name);
+          if (asset) {
+            el.textContent = `(${formatBytes(asset.size)})`;
+          }
+        });
+        document.querySelectorAll("[data-hw-asset]").forEach((el) => {
+          const name = el.getAttribute("data-hw-asset");
+          const asset = byName.get(name);
+          if (asset && asset.browser_download_url) {
+            el.setAttribute("href", asset.browser_download_url);
+          }
+        });
+      })
+      .catch(() => {
+        // Keep stable fallback links until handwriting-pack release is published
       });
   }
 
