@@ -7,6 +7,9 @@ on:
       - master
     paths-ignore:
       - "website/**"
+      - "scripts/build-handwriting-pack.py"
+      - ".github/workflows/handwriting-pack.yml"
+      - ".github/workflows/pages.yml"
       - "README.md"
       - "README-AR.md"
       - "BUILD.md"

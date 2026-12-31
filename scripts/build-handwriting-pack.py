@@ -130,8 +130,11 @@ def stage_windows_runtime(archive_path: Path, out_dir: Path) -> None:
                 or low.endswith(".dll")
                 or low.startswith("license")
             ):
-                # Skip unrelated server/bench/quantize helper DLLs if any
-                if any(skip in low for skip in ("server", "bench", "quantize", "perplexity", "rpc")):
+                # Skip unrelated server/bench/quantize/cli-impl helper DLLs
+                if any(
+                    skip in low
+                    for skip in ("server", "bench", "quantize", "perplexity", "rpc", "-impl.dll")
+                ):
                     continue
                 dest = out_dir / base
                 with zf.open(info, "r") as src, open(dest, "wb") as dst:

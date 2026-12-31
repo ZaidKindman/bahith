@@ -113,7 +113,21 @@
 
     // Fetch live metadata for the optional handwriting pack release
     fetch(`https://api.github.com/repos/${repo}/releases/tags/handwriting-pack`)
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (r.status === 404) {
+          const hwMeta = document.getElementById("hw-release-meta");
+          if (hwMeta) {
+            hwMeta.textContent = "جاري تجهيز حزمة خط اليد عبر GitHub Actions…";
+          }
+          const hwLink = document.getElementById("hw-release-link");
+          if (hwLink) {
+            hwLink.href = `${repoUrl}/actions/workflows/handwriting-pack.yml`;
+            hwLink.textContent = "متابعة بناء حزمة خط اليد على GitHub Actions";
+          }
+          return null;
+        }
+        return r.ok ? r.json() : null;
+      })
       .then((rel) => {
         if (!rel || !Array.isArray(rel.assets)) return;
         const hwMeta = document.getElementById("hw-release-meta");

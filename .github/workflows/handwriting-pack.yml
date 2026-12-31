@@ -1,18 +1,26 @@
 name: Build Offline Handwriting Packs
 
 on:
-  workflow_dispatch:
   push:
-    tags:
-      - "handwriting-pack*"
+    branches:
+      - main
+      - master
+    paths:
+      - "scripts/build-handwriting-pack.py"
+      - ".github/workflows/handwriting-pack.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: handwriting-pack
+  cancel-in-progress: true
+
 jobs:
   build-packs:
     name: Build Handwriting Offline Packs (Windows & Linux)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -27,9 +35,46 @@ jobs:
             --target linux-x64 \
             --cache-dir hw-cache \
             --output pack-assets/Bahith-handwriting-pack-linux-x64.zip
+          rm -rf hw-cache
           cd pack-assets
           sha256sum *.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Verify built handwriting pack archives
+        run: |
+          python3 - <<'EOF'
+          import json, subprocess, tempfile, zipfile
+          from pathlib import Path
+
+          for name, expected_platform, expected_bin in [
+              ("pack-assets/Bahith-handwriting-pack-windows-x64.zip", "windows-x64", "runtime/llama-mtmd-cli.exe"),
+              ("pack-assets/Bahith-handwriting-pack-linux-x64.zip", "linux-x64", "runtime/llama-mtmd-cli"),
+          ]:
+              with zipfile.ZipFile(name, "r") as zf:
+                  names = zf.namelist()
+                  m_entry = next(n for n in names if n.endswith("/manifest.json"))
+                  prefix = m_entry[: -len("manifest.json")]
+                  manifest = json.loads(zf.read(m_entry))
+                  assert manifest["platform"] == expected_platform, manifest
+                  assert manifest["runtime_bin"] == expected_bin, manifest
+                  for rel in (manifest["runtime_bin"], manifest["model_file"], manifest["mmproj_file"]):
+                      assert (prefix + rel) in names, f"Missing {rel} in {name}"
+                  print(f"[verified] {name}: {len(names)} files, platform={expected_platform}")
+
+          # Smoke-test extracted Linux runtime binary
+          with tempfile.TemporaryDirectory() as tmp:
+              with zipfile.ZipFile("pack-assets/Bahith-handwriting-pack-linux-x64.zip", "r") as zf:
+                  for info in zf.infolist():
+                      if "/runtime/" in info.filename:
+                          zf.extract(info, tmp)
+              rt_dir = next(Path(tmp).rglob("llama-mtmd-cli")).parent
+              bin_path = rt_dir / "llama-mtmd-cli"
+              bin_path.chmod(0o755)
+              env = {"LD_LIBRARY_PATH": str(rt_dir), "PATH": "/usr/bin:/bin"}
+              res = subprocess.run([str(bin_path), "--help"], env=env, capture_output=True, text=True, timeout=30)
+              assert res.returncode == 0, res.stderr
+              print("[verified] linux llama-mtmd-cli --help succeeded")
+          EOF
 
       - name: Publish Handwriting Pack Release
         uses: softprops/action-gh-release@v2
@@ -37,7 +82,11 @@ jobs:
           tag_name: handwriting-pack
           name: "حزمة خط اليد الاختيارية (Offline Handwriting Pack)"
           make_latest: false
-          files: pack-assets/*
+          fail_on_unmatched_files: true
+          files: |
+            pack-assets/Bahith-handwriting-pack-windows-x64.zip
+            pack-assets/Bahith-handwriting-pack-linux-x64.zip
+            pack-assets/SHA256SUMS.txt
           body: |
             ## حزمة خط اليد الاختيارية لتطبيق «باحث» (بدون إنترنت)
 
